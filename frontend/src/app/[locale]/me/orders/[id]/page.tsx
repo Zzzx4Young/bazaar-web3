@@ -85,7 +85,13 @@ export default function OrderDetailPage() {
       </p>
     )
   const order = resource.data
-  const actions = orderActions(order, auth.view?.account.id ?? '')
+  const actionContext = history.data
+    ? {
+        hasPendingRefund: history.data.refunds.items.some((refund) => refund.status === 'pending'),
+        hasCounteroffer: history.data.events.items.some((event) => event.operation === 'counteroffer')
+      }
+    : undefined
+  const actions = orderActions(order, auth.view?.account.id ?? '', actionContext)
   const act = async (action: string) => {
     const body =
       action === 'issue' || action === 'counteroffer'

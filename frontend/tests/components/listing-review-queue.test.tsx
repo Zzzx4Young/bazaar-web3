@@ -59,3 +59,66 @@ it('sends an idempotency key when resolving an affected order and renders locali
   )
   expect(await screen.findByRole('alert')).toHaveTextContent('状态已变化，请刷新后重试。')
 })
+
+it('isolates reason and returnOutcome state across multiple entries and clears only the submitted entry', async () => {
+  vi.mocked(authenticatedPost)
+    .mockResolvedValueOnce([
+      {
+        id: 'listing-a',
+        title: 'First Flagged Item',
+        type: 'physical',
+        reviewStatus: 'paused',
+        reviewPending: false,
+        reviewKind: 'source',
+        reviewReason: 'Check A',
+        events: [],
+        orders: []
+      },
+      {
+        id: 'listing-b',
+        title: 'Second Flagged Item',
+        type: 'physical',
+        reviewStatus: 'paused',
+        reviewPending: false,
+        reviewKind: 'source',
+        reviewReason: 'Check B',
+        events: [],
+        orders: []
+      }
+    ])
+    .mockResolvedValueOnce({ status: 'clear' })
+    .mockResolvedValueOnce([
+      {
+        id: 'listing-b',
+        title: 'Second Flagged Item',
+        type: 'physical',
+        reviewStatus: 'paused',
+        reviewPending: false,
+        reviewKind: 'source',
+        reviewReason: 'Check B',
+        events: [],
+        orders: []
+      }
+    ])
+
+  render(<ListingReviewQueue />)
+  expect(await screen.findByText(/First Flagged Item/)).toBeInTheDocument()
+  const textareas = screen.getAllByLabelText('reviewReason')
+  expect(textareas).toHaveLength(2)
+
+  fireEvent.change(textareas[0], { target: { value: 'Reason A' } })
+  fireEvent.change(textareas[1], { target: { value: 'Reason B' } })
+  expect(textareas[0]).toHaveValue('Reason A')
+  expect(textareas[1]).toHaveValue('Reason B')
+
+  fireEvent.click(screen.getAllByRole('button', { name: 'resume' })[0])
+  await waitFor(() =>
+    expect(authenticatedPost).toHaveBeenCalledWith(
+      '/listings/listing-a/review',
+      { outcome: 'resume', reason: 'Reason A' },
+      undefined
+    )
+  )
+  await waitFor(() => expect(screen.queryByText(/First Flagged Item/)).not.toBeInTheDocument())
+  expect(screen.getByLabelText('reviewReason')).toHaveValue('Reason B')
+})

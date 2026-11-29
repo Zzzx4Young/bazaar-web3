@@ -4,7 +4,7 @@ import {
   freezeQualification,
   ownedProcessTarget,
   managementProcessTarget
-} from '../scripts/ha-auto-process-freeze.mjs'
+} from '../../scripts/ha-auto-process-freeze.mjs'
 
 const primary = { node: 'pg1', recovering: false, read_only: 'off' }
 const replica = (node) => ({ node, recovering: true, read_only: 'on' })

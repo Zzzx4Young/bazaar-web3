@@ -1,7 +1,15 @@
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 
 import { DomainError } from '../common/domain-error.js'
-import { transactionPolicy } from './transaction-policy.js'
+export const transactionPolicy = Object.freeze({
+  defaultAttempts: 3,
+  maxAttempts: 5,
+  defaultLockTimeoutMs: 2000,
+  maxLockTimeoutMs: 2000,
+  maxWaitMs: 3000,
+  timeoutMs: 10000,
+  retryBackoffMs: 10
+})
 
 export type Transaction = Prisma.TransactionClient
 export type Checkpoint = (stage: string, tx: Transaction, attempt: number) => Promise<void>

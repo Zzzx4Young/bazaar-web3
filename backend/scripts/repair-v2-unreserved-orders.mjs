@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { DatabaseService } from '../dist/database/database.service.js'
-import { pendingPaymentAgeMs } from '../dist/orders/order-expiry-policy.js'
+import { pendingPaymentAgeMs } from '../dist/orders/order-commands.js'
 import { assertLoopbackDatabaseUrl } from './v2-seed.mjs'
 
 const url = process.env.DATABASE_URL ?? readFileSync(process.env.DATABASE_URL_FILE, 'utf8').trim()

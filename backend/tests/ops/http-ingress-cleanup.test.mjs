@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cleanupHttpIngress } from '../scripts/http-ingress-environment.mjs'
+import { cleanupHttpIngress } from '../../scripts/http-ingress-environment.mjs'
 
 test('failed proxy cleanup retains the recovery environment and cannot report clean', async () => {
   for (const scenario of ['down-failure', 'containers-remain']) {

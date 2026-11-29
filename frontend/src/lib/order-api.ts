@@ -123,18 +123,37 @@ export interface SimulatedBalance {
   mode: 'simulated'
 }
 
-export function orderActions(order: OrderDetail, accountId: string): OrderAction[] {
+export interface OrderActionContext {
+  hasPendingRefund?: boolean
+  hasCounteroffer?: boolean
+}
+
+export function orderActions(
+  order: OrderDetail,
+  accountId: string,
+  context?: OrderActionContext
+): OrderAction[] {
   if (order.transactionPausedAt) return []
   if (accountId === order.buyerId) {
     if (order.status === 'pending_payment') return ['pay', 'cancel']
     if (order.status === 'pending_delivery') return ['issue']
     if (order.status === 'pending_acceptance') return ['accept', 'issue']
-    if (order.status === 'issue') return ['accept', 'request-refund']
+    if (order.status === 'issue') {
+      return context?.hasPendingRefund ? ['accept'] : ['accept', 'request-refund']
+    }
   }
   if (accountId === order.sellerId) {
     if (order.status === 'pending_delivery' || order.status === 'pending_acceptance')
       return ['deliver']
-    if (order.status === 'issue') return ['deliver', 'counteroffer', 'refund']
+    if (order.status === 'issue') {
+      if (!context) return ['deliver', 'counteroffer', 'refund']
+      const actions: OrderAction[] = ['deliver']
+      if (context.hasPendingRefund) {
+        if (!context.hasCounteroffer) actions.push('counteroffer')
+        actions.push('refund')
+      }
+      return actions
+    }
     if (order.status === 'refunded' && order.type === 'physical') return ['restore']
   }
   return []

@@ -63,6 +63,8 @@ jobs:
         run: npm run lint
       - name: Unit tests
         run: node --test tests/*.test.mjs
+      - name: Ops script unit tests
+        run: npm run test:ops
       - name: Build deployment images
         working-directory: .
         run: |

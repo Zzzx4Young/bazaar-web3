@@ -461,6 +461,7 @@
   },
   "publishUi": {
     "title": "Publish a listing",
+    "hint": "Listing details and digital license notes are saved on the Alpha server. Submit private delivery links only after order payment.",
     "saleModeHint": "Number of sales does not define license rights. Describe what the buyer receives in the license terms.",
     "digitalTerms": "Digital listing details",
     "sellerStatementHint": "These details appear as your statement to buyers. Provide private links or keys during order delivery.",

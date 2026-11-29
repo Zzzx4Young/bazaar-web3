@@ -62,7 +62,7 @@ test('ordinary development seeds never publish deterministic rate snapshots', as
   await seedV2Rates(client, { fixtureRates: true })
   assert.equal(writes.length, 1)
   assert.equal(writes[0].provider, 'V2 deterministic stress rates')
-  const { rateSnapshotTtlMs } = await import('../dist/pricing/rates-policy.js')
+  const { rateSnapshotTtlMs } = await import('../dist/pricing/rates.service.js')
   assert.equal(writes[0].expiresAt - writes[0].fetchedAt, rateSnapshotTtlMs)
 })
 

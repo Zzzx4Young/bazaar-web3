@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { capacityClockPreflight, capacitySetupAfterClockPreflight } from '../scripts/capacity-clock-preflight.mjs'
+import { capacityClockPreflight, capacitySetupAfterClockPreflight } from '../../scripts/capacity-clock-preflight.mjs'
 
 function fixture(jump = 0) {
   let wall = 100000, mono = 0, waits = 0

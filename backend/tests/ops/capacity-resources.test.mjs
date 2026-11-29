@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { capacityResources } from '../scripts/capacity-resources.mjs'
+import { capacityResources } from '../../scripts/capacity-resources.mjs'
 
 test('resource samples retain expected connection outages and reject SQL defects', async () => {
   for (const [code, expectedFailed] of [

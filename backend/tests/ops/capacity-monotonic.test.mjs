@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import test from 'node:test'
-import { monotonicNow, monotonicElapsedMs, monotonicNs } from '../scripts/capacity-monotonic.mjs'
+import { monotonicNow, monotonicElapsedMs, monotonicNs } from '../../scripts/capacity-monotonic.mjs'
 
 test('local parent and child fault timestamps share a monotonic clock independently of epoch time', () => {
   const before = monotonicNow()

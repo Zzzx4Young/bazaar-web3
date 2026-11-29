@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { capacityOutageWrites } from '../scripts/capacity-outage-writes.mjs'
+import { capacityOutageWrites } from '../../scripts/capacity-outage-writes.mjs'
 
 const users = Array.from({ length: 10 }, (_, index) => ({ id: `buyer-${index}` }))
 const listings = Array.from({ length: 8 }, (_, index) => ({ id: `physical-${index}` }))
