@@ -5,7 +5,7 @@ import { readPrivateFileConfig } from '../dist/delivery-files/config.js'
 import { GaragePrivateObjectStore } from '../dist/delivery-files/object-store.js'
 import { PrivateBackupService } from '../dist/delivery-files/private-backup.js'
 import { PrivateRecoveryService } from '../dist/delivery-files/private-recovery.js'
-import { LedgerWitness } from '../dist/auth/ledger-witness.js'
+import { requireLedgerWitness } from '../dist/auth/ledger-witness.js'
 import { DatabaseService } from '../dist/database/database.service.js'
 import { DualChainObserver } from '../dist/web3/chain-observer.js'
 import { protectedText } from '../dist/delivery-files/lifecycle-config.js'
@@ -48,11 +48,7 @@ try {
   )
   const recovery = new PrivateRecoveryService(
     backup,
-    new LedgerWitness(
-      security.client,
-      r.config.web3.securityLedgerId,
-      r.config.web3.securityWitnessDirectory
-    ),
+    requireLedgerWitness(security.client, r.config.web3),
     r.config.web3,
     new DualChainObserver(r.config.web3, r.config.web3.chainDeployment)
   )
