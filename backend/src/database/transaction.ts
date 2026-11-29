@@ -2,6 +2,7 @@ import { noteTransactionFailure, type TransactionPhase } from '../common/failure
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 
 import { DomainError } from '../common/domain-error.js'
+import { hasDatabaseCode, noteTimeoutPhase, transactionTimeout } from './database-errors.js'
 export const transactionPolicy = Object.freeze({
   defaultAttempts: 3,
   maxAttempts: 5,
@@ -24,18 +25,10 @@ export interface TransactionOptions {
 // SQLSTATEs can be wrapped by Prisma's driver adapter or raw-query errors.
 export function retryable(error: unknown): boolean {
   if (!error || typeof error !== 'object' || error instanceof DomainError) return false
-  const value = error as {
-    code?: string
-    meta?: { code?: string; driverAdapterError?: unknown }
-    cause?: unknown
-    originalCode?: string
-  }
-  return (
-    ['P2034', '40001', '40P01', '55P03'].includes(value.code ?? value.originalCode ?? '') ||
-    ['40001', '40P01', '55P03'].includes(value.meta?.code ?? '') ||
-    retryable(value.meta?.driverAdapterError) ||
-    retryable(value.cause)
-  )
+  // Even a rolled-back callback may have independent ledger side effects.
+  // Timeout availability is not permission to replay that callback automatically.
+  if (transactionTimeout(error)) return false
+  return hasDatabaseCode(error, new Set(['P2034', '40001', '40P01', '55P03']))
 }
 
 export async function transact<T>(
@@ -60,9 +53,9 @@ export async function transact<T>(
     try {
       return await client.$transaction(
         async (tx) => {
+          phase = 'work'
           await tx.$queryRaw`SELECT set_config('lock_timeout', ${`${timeout}ms`}, true)`
           await options.checkpoint?.('begin', tx, attempt)
-          phase = 'work'
           const value = await work(tx, attempt)
           phase = 'commit'
           return value
@@ -75,6 +68,7 @@ export async function transact<T>(
       )
     } catch (error) {
       noteTransactionFailure(error, phase, attempt)
+      noteTimeoutPhase(error, phase)
       if (!retryable(error)) throw error
       if (attempt >= attempts) throw new DomainError('RETRY_EXHAUSTED')
       await new Promise((resolve) => setTimeout(resolve, attempt * transactionPolicy.retryBackoffMs))
