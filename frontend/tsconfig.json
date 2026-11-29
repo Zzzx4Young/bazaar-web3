@@ -1,12 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": [
-      "dom",
-      "dom.iterable",
-      "esnext",
-      "ES2024"
-    ],
+    "lib": ["dom", "dom.iterable", "esnext", "ES2024"],
     "allowJs": false,
     "skipLibCheck": true,
     "strict": true,
@@ -18,33 +13,12 @@
     "isolatedModules": true,
     "jsx": "preserve",
     "incremental": true,
-    "plugins": [
-      {
-        "name": "next"
-      }
-    ],
+    "plugins": [{ "name": "next" }],
     "baseUrl": ".",
-    "paths": {
-      "@/*": [
-        "./src/*"
-      ]
-    },
+    "paths": { "@/*": ["./src/*"] },
     "forceConsistentCasingInFileNames": true,
     "noUncheckedIndexedAccess": true
   },
-  "include": [
-    "next-env.d.ts",
-    "src/**/*.ts",
-    "src/**/*.tsx",
-    ".next/types/**/*.ts",
-    ".next-dev/types/**/*.ts",
-    ".next-e2e-v2-ccc7c26277d5443d9315e33c4f5e4514/types/**/*.ts",
-    ".next-e2e-alpha-f9c5bfe3c28a430ba49f1306b5d903c8/types/**/*.ts",
-    ".next-e2e-alpha-49ea838a45d242279b6689928c7f4829/types/**/*.ts"
-  ],
-  "exclude": [
-    "node_modules",
-    "tests",
-    "vitest.config.mjs"
-  ]
+  "include": ["next-env.d.ts", "src/**/*.ts", "src/**/*.tsx", ".next/types/**/*.ts", ".next-dev/types/**/*.ts"],
+  "exclude": ["node_modules", "tests", "vitest.config.mjs"]
 }

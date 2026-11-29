@@ -173,10 +173,19 @@ try {
   const backendPort = app.getHttpServer().address().port
   const frontendDir = new URL('../../frontend/', import.meta.url)
   const distDir = `.next-e2e-alpha-${suffix}`
+  const tsconfigName = `tsconfig.e2e-alpha-${suffix}.json`
+  const baseTsconfig = JSON.parse(await readFile(new URL('tsconfig.json', frontendDir), 'utf8'))
+  baseTsconfig.include = [...baseTsconfig.include, `${distDir}/types/**/*.ts`]
+  await writeFile(
+    new URL(tsconfigName, frontendDir),
+    `${JSON.stringify(baseTsconfig, null, 2)}\n`,
+    { flag: 'wx' }
+  )
   const frontendEnv = {
     ...process.env,
     NEXT_TELEMETRY_DISABLED: '1',
     NEXT_DIST_DIR: distDir,
+    NEXT_TS_CONFIG: tsconfigName,
     BACKEND_ORIGIN: `http://127.0.0.1:${backendPort}`
   }
   execFileSync(process.execPath, ['node_modules/next/dist/bin/next', 'build'], {
@@ -516,6 +525,9 @@ try {
   }
   await rm(new URL(`../../frontend/.next-e2e-alpha-${suffix}`, import.meta.url), {
     recursive: true,
+    force: true
+  })
+  await rm(new URL(`../../frontend/tsconfig.e2e-alpha-${suffix}.json`, import.meta.url), {
     force: true
   })
   await app?.close()

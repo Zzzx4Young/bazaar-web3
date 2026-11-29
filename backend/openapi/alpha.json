@@ -12,124 +12,722 @@
   ],
   "paths": {
     "/media/upload-intents": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
       "post": {
         "operationId": "createMediaUploadIntent",
         "summary": "Create a short-lived seller image upload URL",
         "description": "Requires a session, Origin and CSRF token. Upload the exact declared bytes with the declared Content-Type to uploadUrl, then call complete before attaching assetId to a listing.",
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MediaUploadIntentInput" } } } },
-        "responses": { "201": { "description": "Upload URL", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MediaUploadIntent" } } } } }
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaUploadIntentInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Upload URL",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaUploadIntent"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/media/{id}/complete": {
       "parameters": [
-        { "$ref": "#/components/parameters/RequestId" },
-        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       ],
       "post": {
         "operationId": "completeMediaUpload",
         "summary": "Verify staged bytes and finalize an immutable image asset",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
-        "responses": { "200": { "description": "Verified asset; repeated calls return the same asset", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MediaAssetStatus" } } } } }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verified asset; repeated calls return the same asset",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaAssetStatus"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/listings/{listingId}/media/{mediaId}": {
       "parameters": [
-        { "$ref": "#/components/parameters/RequestId" },
-        { "name": "listingId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
-        { "name": "mediaId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
+        {
+          "name": "listingId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "mediaId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       ],
       "get": {
         "operationId": "readListingMedia",
         "summary": "Read an image attached to a published listing",
         "security": [],
         "parameters": [
-          { "name": "listingId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
-          { "name": "mediaId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+          {
+            "name": "listingId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "mediaId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
         ],
-        "responses": { "200": { "description": "Image bytes; Cache-Control: no-store", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "image/jpeg": { "schema": { "type": "string", "format": "binary" } }, "image/png": { "schema": { "type": "string", "format": "binary" } }, "image/webp": { "schema": { "type": "string", "format": "binary" } } } } }
+        "responses": {
+          "200": {
+            "description": "Image bytes; Cache-Control: no-store",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/orders/{orderId}/media/{mediaId}": {
       "parameters": [
-        { "$ref": "#/components/parameters/RequestId" },
-        { "name": "orderId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
-        { "name": "mediaId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
+        {
+          "name": "orderId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "mediaId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       ],
       "get": {
         "operationId": "readOrderMedia",
         "summary": "Read an order snapshot image as buyer or seller",
         "parameters": [
-          { "name": "orderId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
-          { "name": "mediaId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "mediaId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
         ],
-        "responses": { "200": { "description": "Image bytes; Cache-Control: no-store", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "image/jpeg": { "schema": { "type": "string", "format": "binary" } }, "image/png": { "schema": { "type": "string", "format": "binary" } }, "image/webp": { "schema": { "type": "string", "format": "binary" } } } } }
+        "responses": {
+          "200": {
+            "description": "Image bytes; Cache-Control: no-store",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/auth/methods": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }],
-      "get": { "operationId": "authMethods", "summary": "Available sign-in methods", "security": [],
-        "responses": { "200": { "description": "Method availability", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } },
-          "content": { "application/json": { "schema": { "type": "object", "properties": { "password": { "type": "boolean" }, "google": { "type": "boolean" }, "emailCode": { "type": "boolean" }, "emailBindPasswordRequired": { "type": "boolean" } } } } } } } }
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
+      "get": {
+        "operationId": "authMethods",
+        "summary": "Available sign-in methods",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Method availability",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "password": {
+                      "type": "boolean"
+                    },
+                    "google": {
+                      "type": "boolean"
+                    },
+                    "emailCode": {
+                      "type": "boolean"
+                    },
+                    "emailBindPasswordRequired": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "/auth/identities": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }],
-      "get": { "operationId": "authIdentities", "summary": "Linked sign-in methods for the current account", "security": [{ "session": [] }],
-        "responses": { "200": { "description": "Linked methods", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } },
-          "content": { "application/json": { "schema": { "type": "object", "properties": { "hasPassword": { "type": "boolean" }, "google": { "type": "boolean" }, "email": { "type": "boolean" } } } } } } } }
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
+      "get": {
+        "operationId": "authIdentities",
+        "summary": "Linked sign-in methods for the current account",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Linked methods",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "hasPassword": {
+                      "type": "boolean"
+                    },
+                    "google": {
+                      "type": "boolean"
+                    },
+                    "email": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "/auth/google/start": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }],
-      "post": { "operationId": "startGoogleLogin", "summary": "Begin Google OIDC sign-in or registration", "security": [],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": { "returnTo": { "type": "string", "maxLength": 255 } } } } } },
-        "responses": { "200": { "description": "Authorization URL and temporary state cookie", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } },
-          "content": { "application/json": { "schema": { "type": "object", "required": ["authorizationUrl"], "properties": { "authorizationUrl": { "type": "string", "format": "uri" } } } } } },
-          "503": { "description": "GOOGLE_UNAVAILABLE", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } } } }
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
+      "post": {
+        "operationId": "startGoogleLogin",
+        "summary": "Begin Google OIDC sign-in or registration",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "returnTo": {
+                    "type": "string",
+                    "maxLength": 255
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorization URL and temporary state cookie",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "authorizationUrl"
+                  ],
+                  "properties": {
+                    "authorizationUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "GOOGLE_UNAVAILABLE",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        }
+      }
     },
     "/auth/google/bind/start": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }],
-      "post": { "operationId": "startGoogleBinding", "summary": "Begin explicit Google binding after account proof", "security": [{ "session": [], "csrf": [] }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "properties": { "password": { "type": "string", "writeOnly": true }, "returnTo": { "type": "string", "maxLength": 255 } } } } } },
-        "responses": { "200": { "description": "Authorization URL", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } } } }
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
+      "post": {
+        "operationId": "startGoogleBinding",
+        "summary": "Begin explicit Google binding after account proof",
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "returnTo": {
+                    "type": "string",
+                    "maxLength": 255
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorization URL",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        }
+      }
     },
     "/auth/google/callback": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }],
-      "get": { "operationId": "completeGoogleLogin", "summary": "Google OIDC callback; redirects to same-origin page", "security": [],
-        "parameters": [{ "name": "state", "in": "query", "required": true, "schema": { "type": "string" } }, { "name": "code", "in": "query", "required": true, "schema": { "type": "string" } }],
-        "responses": { "302": { "description": "Success or safe error redirect", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } } } }
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
+      "get": {
+        "operationId": "completeGoogleLogin",
+        "summary": "Google OIDC callback; redirects to same-origin page",
+        "security": [],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Success or safe error redirect",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        }
+      }
     },
     "/auth/email/request": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }],
-      "post": { "operationId": "requestEmailCode", "summary": "Request six-digit Gmail registration or sign-in code; accepted response does not reveal account existence", "security": [],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmailCodeRequest" } } } },
-        "responses": { "202": { "description": "Accepted without account enumeration", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } },
-          "429": { "description": "RATE_LIMITED; Retry-After reports the active window", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" }, "Retry-After": { "schema": { "type": "integer" } } } },
-          "503": { "description": "EMAIL_UNAVAILABLE", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } } } }
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
+      "post": {
+        "operationId": "requestEmailCode",
+        "summary": "Request six-digit Gmail registration or sign-in code; accepted response does not reveal account existence",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailCodeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted without account enumeration",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED; Retry-After reports the active window",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "EMAIL_UNAVAILABLE",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        }
+      }
     },
     "/auth/email/verify": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }],
-      "post": { "operationId": "verifyEmailCode", "summary": "Register or sign in using a verified Gmail code and explicit intent", "security": [],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmailCodeVerify" } } } },
-        "responses": { "200": { "description": "New session", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } },
-          "401": { "description": "INVALID_CREDENTIALS", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } },
-          "404": { "description": "EMAIL_ACCOUNT_NOT_FOUND after successful code verification", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } },
-          "409": { "description": "EMAIL_ACCOUNT_EXISTS or ACCOUNT_LINK_REQUIRED after successful code verification", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } },
-          "429": { "description": "RATE_LIMITED; Retry-After reports the active window", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" }, "Retry-After": { "schema": { "type": "integer" } } } },
-          "503": { "description": "EMAIL_UNAVAILABLE", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } } } }
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
+      "post": {
+        "operationId": "verifyEmailCode",
+        "summary": "Register or sign in using a verified Gmail code and explicit intent",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailCodeVerify"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "New session",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "INVALID_CREDENTIALS",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "404": {
+            "description": "EMAIL_ACCOUNT_NOT_FOUND after successful code verification",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "409": {
+            "description": "EMAIL_ACCOUNT_EXISTS or ACCOUNT_LINK_REQUIRED after successful code verification",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED; Retry-After reports the active window",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "EMAIL_UNAVAILABLE",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        }
+      }
     },
     "/auth/email/bind/request": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }],
-      "post": { "operationId": "requestEmailBinding", "summary": "Request email binding after account proof", "security": [{ "session": [], "csrf": [] }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmailCodeBindRequest" } } } },
-        "responses": { "202": { "description": "Accepted", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } },
-          "503": { "description": "EMAIL_UNAVAILABLE", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } } } }
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
+      "post": {
+        "operationId": "requestEmailBinding",
+        "summary": "Request email binding after account proof",
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailCodeBindRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "503": {
+            "description": "EMAIL_UNAVAILABLE",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        }
+      }
     },
     "/auth/email/bind/verify": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }],
-      "post": { "operationId": "verifyEmailBinding", "summary": "Enable email-code sign-in for current account", "security": [{ "session": [], "csrf": [] }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EmailCodeBindVerify" } } } },
-        "responses": { "200": { "description": "Binding complete; session rotated", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } },
-          "503": { "description": "EMAIL_UNAVAILABLE", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } } } }
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
+      "post": {
+        "operationId": "verifyEmailBinding",
+        "summary": "Enable email-code sign-in for current account",
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailCodeBindVerify"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Binding complete; session rotated",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "EMAIL_UNAVAILABLE",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        }
+      }
     },
     "/auth/login": {
       "parameters": [
@@ -677,8 +1275,22 @@
       "post": {
         "operationId": "listOwnListings",
         "summary": "Current seller listings including withdrawn",
-        "security": [{ "session": [], "csrf": [] }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OwnListingSearchInput" } } } },
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnListingSearchInput"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Success",
@@ -1159,6 +1771,165 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OrderDetail"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "400": {
+            "description": "HTTP 400; code/retryable/requestId only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "description": "HTTP 401; code/retryable/requestId only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "404": {
+            "description": "HTTP 404; code/retryable/requestId only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "500": {
+            "description": "HTTP 500; code/retryable/requestId only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "503": {
+            "description": "HTTP 503; code/retryable/requestId only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/{id}/history": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "getOrderHistory",
+        "summary": "Participant-only aggregated order history bundle (deliveries, issues, refunds, settlements, events)",
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderHistoryBundle"
                 }
               }
             },
@@ -3645,7 +4416,11 @@
       }
     },
     "/listings/home": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
       "post": {
         "operationId": "homeListings",
         "summary": "Bounded newest listings for the home page and each listing type",
@@ -3653,18 +4428,48 @@
         "responses": {
           "200": {
             "description": "Success",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HomeListings" } } },
-            "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeListings"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           },
           "500": {
             "description": "HTTP 500; see error code contract",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } },
-            "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           },
           "503": {
             "description": "HTTP 503; see error code contract",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } },
-            "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           }
         }
       }
@@ -3679,7 +4484,16 @@
         "operationId": "listListings",
         "summary": "List published public listings",
         "security": [],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ListingSearchInput" } } } },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListingSearchInput"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Success",
@@ -3761,7 +4575,9 @@
     },
     "/listings/favorites/resolve": {
       "parameters": [
-        { "$ref": "#/components/parameters/RequestId" }
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
       ],
       "post": {
         "operationId": "resolveFavoriteListings",
@@ -3774,12 +4590,17 @@
               "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["ids"],
+                "required": [
+                  "ids"
+                ],
                 "properties": {
                   "ids": {
                     "type": "array",
                     "maxItems": 100,
-                    "items": { "type": "string", "format": "uuid" }
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
                   }
                 }
               }
@@ -3790,20 +4611,30 @@
           "200": {
             "description": "Published listings in input order; missing or unpublished IDs omitted",
             "headers": {
-              "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
             },
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["items", "total"],
+                  "required": [
+                    "items",
+                    "total"
+                  ],
                   "properties": {
                     "items": {
                       "type": "array",
-                      "items": { "$ref": "#/components/schemas/Listing" }
+                      "items": {
+                        "$ref": "#/components/schemas/Listing"
+                      }
                     },
-                    "total": { "type": "integer", "minimum": 0 }
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
                   }
                 }
               }
@@ -3812,11 +4643,15 @@
           "400": {
             "description": "Invalid IDs or request body",
             "headers": {
-              "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
             },
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           }
@@ -3824,93 +4659,481 @@
       }
     },
     "/balances": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
       "post": {
         "operationId": "listSimulatedBalances",
         "summary": "Read balances derived from immutable simulated payment, refund and release records",
-        "security": [{ "session": [], "csrf": [] }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Empty" } } } },
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": { "description": "Per-currency simulated balances", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BalancePage" } } } },
-          "default": { "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+          "200": {
+            "description": "Per-currency simulated balances",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BalancePage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
         }
       }
     },
     "/checkouts": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
       "post": {
         "operationId": "createCheckout",
         "summary": "Atomically reserve two to five distinct listings as one cart checkout",
-        "security": [{ "session": [], "csrf": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CheckoutCreate" } } } },
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutCreate"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": { "description": "Atomic cart checkout created or replayed", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CheckoutCreateResult" } } } },
-          "default": { "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+          "200": {
+            "description": "Atomic cart checkout created or replayed",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutCreateResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
         }
       }
     },
     "/checkouts/{id}": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
       "post": {
         "operationId": "getCheckout",
         "summary": "Buyer-only checkout with independently managed order lines",
-        "security": [{ "session": [], "csrf": [] }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Empty" } } } },
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": { "description": "Checkout detail", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CheckoutDetail" } } } },
-          "default": { "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+          "200": {
+            "description": "Checkout detail",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
         }
       }
     },
     "/sellers/{id}/profile": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
       "post": {
         "operationId": "getSellerProfile",
         "summary": "Public seller name and completed-order buyer rating",
         "security": [],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Empty" } } } },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": { "description": "Seller profile", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SellerProfile" } } } },
-          "default": { "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+          "200": {
+            "description": "Seller profile",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SellerProfile"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
         }
       }
     },
     "/orders/{id}/review": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
       "post": {
         "operationId": "reviewCompletedOrder",
         "summary": "Completed-order buyer submits one immutable seller rating",
-        "security": [{ "session": [], "csrf": [] }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SellerReviewInput" } } } },
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SellerReviewInput"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": { "description": "Rating recorded or identical rating replayed", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CommandResult" } } } },
-          "default": { "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+          "200": {
+            "description": "Rating recorded or identical rating replayed",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
         }
       }
     },
     "/listings/{id}/pause-review": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
-      "post": { "operationId": "pauseListingForReview", "summary": "Administrator pauses a reported listing and its open orders", "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["reason", "kind"], "properties": { "reason": { "type": "string" }, "kind": { "type": "string", "enum": ["source", "listing_rule"] } } } } } }, "responses": { "200": { "description": "Paused", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } }, "default": { "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } } } }
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "pauseListingForReview",
+        "summary": "Administrator pauses a reported listing and its open orders",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason",
+                  "kind"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "source",
+                      "listing_rule"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Paused",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        }
+      }
     },
     "/listings/{id}/dismiss-report": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
-      "post": { "operationId": "dismissListingReport", "summary": "Administrator records a report without pausing the listing", "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["reason"], "properties": { "reason": { "type": "string" } } } } } }, "responses": { "200": { "description": "Dismissed", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } }, "default": { "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } } } }
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "dismissListingReport",
+        "summary": "Administrator records a report without pausing the listing",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Dismissed",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
+        }
+      }
     },
     "/listings/review-queue": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
       "post": {
         "operationId": "listingReviewQueue",
         "summary": "Administrator review queue with seller evidence and affected open orders",
         "responses": {
-          "200": { "description": "Review queue", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } },
-          "default": { "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } } }
+          "200": {
+            "description": "Review queue",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          }
         }
       }
     },
     "/listings/{id}/report": {
       "parameters": [
-        { "$ref": "#/components/parameters/RequestId" },
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
         {
           "name": "id",
           "in": "path",
@@ -3926,10 +5149,20 @@
         "summary": "reportListing",
         "responses": {
           "200": {
-            "description": "Recorded", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }
+            "description": "Recorded",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           },
           "default": {
-            "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           }
         },
         "requestBody": {
@@ -3964,7 +5197,9 @@
     },
     "/listings/{id}/source-response": {
       "parameters": [
-        { "$ref": "#/components/parameters/RequestId" },
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
         {
           "name": "id",
           "in": "path",
@@ -3980,10 +5215,20 @@
         "summary": "respondListingSource",
         "responses": {
           "200": {
-            "description": "Recorded", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }
+            "description": "Recorded",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           },
           "default": {
-            "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           }
         },
         "requestBody": {
@@ -4016,7 +5261,9 @@
     },
     "/listings/{id}/review": {
       "parameters": [
-        { "$ref": "#/components/parameters/RequestId" },
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
         {
           "name": "id",
           "in": "path",
@@ -4032,10 +5279,20 @@
         "summary": "reviewListing",
         "responses": {
           "200": {
-            "description": "Recorded", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }
+            "description": "Recorded",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           },
           "default": {
-            "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           }
         },
         "requestBody": {
@@ -4070,7 +5327,9 @@
     },
     "/listings/{id}/review-history": {
       "parameters": [
-        { "$ref": "#/components/parameters/RequestId" },
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
         {
           "name": "id",
           "in": "path",
@@ -4086,17 +5345,29 @@
         "summary": "listingReviewHistory",
         "responses": {
           "200": {
-            "description": "Recorded", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }
+            "description": "Recorded",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           },
           "default": {
-            "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           }
         }
       }
     },
     "/listings/{id}/review-orders/{orderId}/resolve": {
       "parameters": [
-        { "$ref": "#/components/parameters/RequestId" },
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
         {
           "name": "id",
           "in": "path",
@@ -4121,10 +5392,20 @@
         "summary": "resolveReviewOrder",
         "responses": {
           "200": {
-            "description": "Recorded", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }
+            "description": "Recorded",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           },
           "default": {
-            "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           }
         },
         "requestBody": {
@@ -4158,7 +5439,9 @@
     },
     "/orders/{id}/review-note": {
       "parameters": [
-        { "$ref": "#/components/parameters/RequestId" },
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
         {
           "name": "id",
           "in": "path",
@@ -4174,10 +5457,20 @@
         "summary": "recordReviewNote",
         "responses": {
           "200": {
-            "description": "Recorded", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }
+            "description": "Recorded",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           },
           "default": {
-            "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
           }
         },
         "requestBody": {
@@ -4203,60 +5496,297 @@
       }
     },
     "/admin/disputes": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        }
+      ],
       "post": {
         "operationId": "listAdminDisputes",
         "summary": "Admin-only list of pending dispute decisions",
         "parameters": [
-          { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 1 } },
-          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 } }
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          }
         ],
-        "security": [{ "session": [], "csrf": [] }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Empty" } } } },
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": { "description": "Pending disputes", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdminDisputePage" } } } },
-          "default": { "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+          "200": {
+            "description": "Pending disputes",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminDisputePage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
         }
       }
     },
     "/admin/disputes/{id}": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
       "post": {
         "operationId": "getAdminDispute",
         "summary": "Admin-only dispute evidence without delivery secrets",
-        "security": [{ "session": [], "csrf": [] }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Empty" } } } },
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": { "description": "Dispute detail", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AdminDispute" } } } },
-          "default": { "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+          "200": {
+            "description": "Dispute detail",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminDispute"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
         }
       }
     },
     "/admin/disputes/{id}/resolve": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
       "post": {
         "operationId": "resolveAdminDispute",
         "summary": "Admin decides refund or release once, with simulated balance and audit updates",
-        "security": [{ "session": [], "csrf": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DisputeResolutionInput" } } } },
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisputeResolutionInput"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": { "description": "Resolved order", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CommandResult" } } } },
-          "default": { "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+          "200": {
+            "description": "Resolved order",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
         }
       }
     },
     "/orders/{id}/actions/counteroffer": {
-      "parameters": [{ "$ref": "#/components/parameters/RequestId" }, { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RequestId"
+        },
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
       "post": {
         "operationId": "orderCounteroffer",
         "summary": "Seller proposes a dispute resolution before administrator decision",
-        "security": [{ "session": [], "csrf": [] }],
-        "parameters": [{ "$ref": "#/components/parameters/IdempotencyKey" }],
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/IssueInput" } } } },
+        "security": [
+          {
+            "session": [],
+            "csrf": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueInput"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": { "description": "Counteroffer recorded", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CommandResult" } } } },
-          "default": { "description": "Error envelope", "headers": { "X-Request-Id": { "$ref": "#/components/headers/RequestId" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+          "200": {
+            "description": "Counteroffer recorded",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -4596,18 +6126,43 @@
             "minLength": 1,
             "maxLength": 100,
             "enum": [
-              "ACCOUNT_LINK_REQUIRED", "CSRF_REJECTED", "DELIVERY_REQUIRED",
-              "DESCRIPTION_REQUIRED", "EMAIL_ACCOUNT_EXISTS", "EMAIL_ACCOUNT_NOT_FOUND",
-              "EMAIL_UNAVAILABLE", "FORBIDDEN",
-              "FX_SNAPSHOT_EXPIRED", "FX_UNAVAILABLE", "GOOGLE_INVALID",
-              "GOOGLE_UNAVAILABLE", "IDEMPOTENCY_CONFLICT", "INVALID_AMOUNT",
-              "INVALID_CREDENTIALS", "INVALID_INPUT", "INVENTORY_CONFLICT",
-              "JSON_REQUIRED", "LISTING_CONFLICT", "MEDIA_LIMIT_REACHED",
-              "MEDIA_UNAVAILABLE", "NOT_FOUND", "ORIGIN_REJECTED", "RATE_LIMITED",
-              "REFUND_REQUIRED", "RESTORE_CONFLICT", "RETRY_EXHAUSTED",
-              "RETURN_REQUIRED", "SHIPPING_REQUIRED", "STATE_CONFLICT",
-              "UNAUTHENTICATED", "UNAVAILABLE", "BODY_TOO_LARGE", "CONFLICT",
-              "DATABASE_UNAVAILABLE", "INTERNAL_ERROR", "OVERLOADED"
+              "ACCOUNT_LINK_REQUIRED",
+              "CSRF_REJECTED",
+              "DELIVERY_REQUIRED",
+              "DESCRIPTION_REQUIRED",
+              "EMAIL_ACCOUNT_EXISTS",
+              "EMAIL_ACCOUNT_NOT_FOUND",
+              "EMAIL_UNAVAILABLE",
+              "FORBIDDEN",
+              "FX_SNAPSHOT_EXPIRED",
+              "FX_UNAVAILABLE",
+              "GOOGLE_INVALID",
+              "GOOGLE_UNAVAILABLE",
+              "IDEMPOTENCY_CONFLICT",
+              "INVALID_AMOUNT",
+              "INVALID_CREDENTIALS",
+              "INVALID_INPUT",
+              "INVENTORY_CONFLICT",
+              "JSON_REQUIRED",
+              "LISTING_CONFLICT",
+              "MEDIA_LIMIT_REACHED",
+              "MEDIA_UNAVAILABLE",
+              "NOT_FOUND",
+              "ORIGIN_REJECTED",
+              "RATE_LIMITED",
+              "REFUND_REQUIRED",
+              "RESTORE_CONFLICT",
+              "RETRY_EXHAUSTED",
+              "RETURN_REQUIRED",
+              "SHIPPING_REQUIRED",
+              "STATE_CONFLICT",
+              "UNAUTHENTICATED",
+              "UNAVAILABLE",
+              "BODY_TOO_LARGE",
+              "CONFLICT",
+              "DATABASE_UNAVAILABLE",
+              "INTERNAL_ERROR",
+              "OVERLOADED"
             ]
           },
           "retryable": {
@@ -4620,21 +6175,175 @@
         }
       },
       "BalancePage": {
-        "type": "object", "additionalProperties": false, "required": ["items"],
-        "properties": { "items": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["currency", "amount", "mode"], "properties": { "currency": { "type": "string" }, "amount": { "type": "string" }, "mode": { "type": "string", "enum": ["simulated"] } } } } }
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "currency",
+                "amount",
+                "mode"
+              ],
+              "properties": {
+                "currency": {
+                  "type": "string"
+                },
+                "amount": {
+                  "type": "string"
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "simulated"
+                  ]
+                }
+              }
+            }
+          }
+        }
       },
       "AdminDisputePage": {
-        "type": "object", "additionalProperties": false, "required": ["items", "page", "limit", "total", "hasMore"],
-        "properties": { "page": { "type": "integer", "minimum": 1 }, "limit": { "type": "integer", "minimum": 1, "maximum": 50 }, "total": { "type": "integer", "minimum": 0 }, "hasMore": { "type": "boolean" }, "items": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["id", "status", "hasCounteroffer"], "properties": { "id": { "type": "string", "format": "uuid" }, "title": { "type": "string" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "currency": { "type": "string" }, "amount": { "type": "string" }, "hasCounteroffer": { "type": "boolean" } } } } }
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "page",
+          "limit",
+          "total",
+          "hasMore"
+        ],
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "status",
+                "hasCounteroffer"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "status": {
+                  "$ref": "#/components/schemas/OrderStatus"
+                },
+                "currency": {
+                  "type": "string"
+                },
+                "amount": {
+                  "type": "string"
+                },
+                "hasCounteroffer": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
       },
       "AdminDispute": {
-        "type": "object", "additionalProperties": false,
-        "required": ["id", "status", "buyerId", "sellerId", "issue", "refundRequested", "counteroffer"],
-        "properties": { "id": { "type": "string", "format": "uuid" }, "status": { "$ref": "#/components/schemas/OrderStatus" }, "buyerId": { "type": "string", "format": "uuid" }, "sellerId": { "type": "string", "format": "uuid" }, "title": { "type": "string" }, "type": { "$ref": "#/components/schemas/ListingType" }, "price": { "$ref": "#/components/schemas/Price" }, "issue": { "type": "string", "nullable": true }, "refundRequested": { "type": "boolean" }, "counteroffer": { "type": "string", "nullable": true } }
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "status",
+          "buyerId",
+          "sellerId",
+          "issue",
+          "refundRequested",
+          "counteroffer"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OrderStatus"
+          },
+          "buyerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sellerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ListingType"
+          },
+          "price": {
+            "$ref": "#/components/schemas/Price"
+          },
+          "issue": {
+            "type": "string",
+            "nullable": true
+          },
+          "refundRequested": {
+            "type": "boolean"
+          },
+          "counteroffer": {
+            "type": "string",
+            "nullable": true
+          }
+        }
       },
       "DisputeResolutionInput": {
-        "type": "object", "additionalProperties": false, "required": ["outcome"],
-        "properties": { "outcome": { "type": "string", "enum": ["refund", "release"] }, "returnOutcome": { "type": "string", "enum": ["not_sent", "returned", "not_required"] } }
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "refund",
+              "release"
+            ]
+          },
+          "returnOutcome": {
+            "type": "string",
+            "enum": [
+              "not_sent",
+              "returned",
+              "not_required"
+            ]
+          }
+        }
       },
       "Account": {
         "type": "object",
@@ -4662,7 +6371,11 @@
           },
           "role": {
             "type": "string",
-            "enum": ["participant", "admin", "observer"]
+            "enum": [
+              "participant",
+              "admin",
+              "observer"
+            ]
           }
         }
       },
@@ -4724,20 +6437,106 @@
         }
       },
       "EmailCodeRequest": {
-        "type": "object", "additionalProperties": false, "required": ["email", "intent"],
-        "properties": { "email": { "type": "string", "format": "email", "maxLength": 100 }, "intent": { "type": "string", "enum": ["register", "login"] }, "locale": { "type": "string", "enum": ["zh-CN", "en"] } }
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email",
+          "intent"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 100
+          },
+          "intent": {
+            "type": "string",
+            "enum": [
+              "register",
+              "login"
+            ]
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "zh-CN",
+              "en"
+            ]
+          }
+        }
       },
       "EmailCodeBindRequest": {
-        "type": "object", "additionalProperties": false, "required": ["email"],
-        "properties": { "email": { "type": "string", "format": "email", "maxLength": 100 }, "locale": { "type": "string", "enum": ["zh-CN", "en"] }, "password": { "type": "string", "writeOnly": true } }
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 100
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "zh-CN",
+              "en"
+            ]
+          },
+          "password": {
+            "type": "string",
+            "writeOnly": true
+          }
+        }
       },
       "EmailCodeVerify": {
-        "type": "object", "additionalProperties": false, "required": ["email", "code", "intent"],
-        "properties": { "email": { "type": "string", "format": "email", "maxLength": 100 }, "code": { "type": "string", "pattern": "^[0-9]{6}$", "writeOnly": true }, "intent": { "type": "string", "enum": ["register", "login"] } }
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email",
+          "code",
+          "intent"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 100
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$",
+            "writeOnly": true
+          },
+          "intent": {
+            "type": "string",
+            "enum": [
+              "register",
+              "login"
+            ]
+          }
+        }
       },
       "EmailCodeBindVerify": {
-        "type": "object", "additionalProperties": false, "required": ["email", "code"],
-        "properties": { "email": { "type": "string", "format": "email", "maxLength": 100 }, "code": { "type": "string", "pattern": "^[0-9]{6}$", "writeOnly": true } }
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email",
+          "code"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 100
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$",
+            "writeOnly": true
+          }
+        }
       },
       "Currency": {
         "type": "string",
@@ -4790,41 +6589,106 @@
       },
       "SaleMode": {
         "type": "string",
-        "enum": ["one_off", "repeatable"]
+        "enum": [
+          "one_off",
+          "repeatable"
+        ]
       },
       "ListingMedia": {
-        "type": "object", "additionalProperties": false,
-        "required": ["id", "position", "url"],
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "position",
+          "url"
+        ],
         "properties": {
-          "id": { "type": "string", "format": "uuid" },
-          "position": { "type": "integer", "minimum": 0, "maximum": 7 },
-          "url": { "type": "string", "description": "Stable application GET path; order URLs require participant authorization." }
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 7
+          },
+          "url": {
+            "type": "string",
+            "description": "Stable application GET path; order URLs require participant authorization."
+          }
         }
       },
       "MediaUploadIntentInput": {
-        "type": "object", "additionalProperties": false,
-        "required": ["contentType", "byteSize"],
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "contentType",
+          "byteSize"
+        ],
         "properties": {
-          "contentType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
-          "byteSize": { "type": "integer", "minimum": 1, "maximum": 5242880 }
+          "contentType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp"
+            ]
+          },
+          "byteSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5242880
+          }
         }
       },
       "MediaUploadIntent": {
-        "type": "object", "additionalProperties": false,
-        "required": ["assetId", "uploadUrl", "expiresIn"],
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "assetId",
+          "uploadUrl",
+          "expiresIn"
+        ],
         "properties": {
-          "assetId": { "type": "string", "format": "uuid" },
-          "uploadUrl": { "type": "string", "format": "uri" },
-          "expiresIn": { "type": "integer", "enum": [300] }
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "uploadUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "expiresIn": {
+            "type": "integer",
+            "enum": [
+              300
+            ]
+          }
         }
       },
       "MediaAssetStatus": {
-        "type": "object", "additionalProperties": false,
-        "required": ["assetId", "status", "sha256"],
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "assetId",
+          "status",
+          "sha256"
+        ],
         "properties": {
-          "assetId": { "type": "string", "format": "uuid" },
-          "status": { "type": "string", "enum": ["ready"] },
-          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready"
+            ]
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
         }
       },
       "Listing": {
@@ -4952,15 +6816,23 @@
           },
           "commitment": {
             "anyOf": [
-              { "$ref": "#/components/schemas/ProductCommitment" },
-              { "type": "null" }
+              {
+                "$ref": "#/components/schemas/ProductCommitment"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "commitmentVersion": {
             "type": "integer",
             "nullable": true
           },
-          "replacementOfListingId": { "type": "string", "format": "uuid", "nullable": true },
+          "replacementOfListingId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
           "reviewStatus": {
             "type": "string",
             "enum": [
@@ -4969,8 +6841,13 @@
               "rejected"
             ]
           },
-          "reviewKind": { "type": "string", "nullable": true },
-          "reviewPending": { "type": "boolean" },
+          "reviewKind": {
+            "type": "string",
+            "nullable": true
+          },
+          "reviewPending": {
+            "type": "boolean"
+          },
           "purchaseEligible": {
             "type": "boolean"
           },
@@ -5272,7 +7149,11 @@
           "commitment": {
             "$ref": "#/components/schemas/PhysicalCommitment"
           },
-          "replacementOfListingId": { "type": "string", "format": "uuid", "description": "Optional old one-off listing being replaced. Active stock blocks replacement; accepted replacement awaits administrator review." }
+          "replacementOfListingId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Optional old one-off listing being replaced. Active stock blocks replacement; accepted replacement awaits administrator review."
+          }
         }
       },
       "DigitalListingCreate": {
@@ -5353,7 +7234,10 @@
           "commitment": {
             "$ref": "#/components/schemas/DigitalCommitment"
           },
-          "replacementOfListingId": { "type": "string", "format": "uuid" }
+          "replacementOfListingId": {
+            "type": "string",
+            "format": "uuid"
+          }
         }
       },
       "ListingPatch": {
@@ -5423,11 +7307,33 @@
       "HomeListings": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["featured", "digital", "physical"],
+        "required": [
+          "featured",
+          "digital",
+          "physical"
+        ],
         "properties": {
-          "featured": { "type": "array", "maxItems": 10, "items": { "$ref": "#/components/schemas/Listing" } },
-          "digital": { "type": "array", "maxItems": 5, "items": { "$ref": "#/components/schemas/Listing" } },
-          "physical": { "type": "array", "maxItems": 5, "items": { "$ref": "#/components/schemas/Listing" } }
+          "featured": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/Listing"
+            }
+          },
+          "digital": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/Listing"
+            }
+          },
+          "physical": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/Listing"
+            }
+          }
         }
       },
       "ListingPage": {
@@ -5554,39 +7460,101 @@
       "CheckoutCreate": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["items"],
-        "properties": { "items": { "type": "array", "minItems": 2, "maxItems": 5, "items": { "$ref": "#/components/schemas/OrderCreate" } } }
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/OrderCreate"
+            }
+          }
+        }
       },
       "CheckoutCreateResult": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["checkoutId", "orderIds"],
+        "required": [
+          "checkoutId",
+          "orderIds"
+        ],
         "properties": {
-          "checkoutId": { "type": "string", "format": "uuid" },
-          "orderIds": { "type": "array", "minItems": 2, "maxItems": 5, "items": { "type": "string", "format": "uuid" } }
+          "checkoutId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderIds": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 5,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
         }
       },
       "CheckoutDetail": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "createdAt", "items"],
+        "required": [
+          "id",
+          "createdAt",
+          "items"
+        ],
         "properties": {
-          "id": { "type": "string", "format": "uuid" },
-          "createdAt": { "type": "string", "format": "date-time" },
-          "items": { "type": "array", "items": { "$ref": "#/components/schemas/CheckoutLine" } }
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CheckoutLine"
+            }
+          }
         }
       },
       "CheckoutLine": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["orderId", "listingId", "sellerId", "status", "title", "price"],
+        "required": [
+          "orderId",
+          "listingId",
+          "sellerId",
+          "status",
+          "title",
+          "price"
+        ],
         "properties": {
-          "orderId": { "type": "string", "format": "uuid" },
-          "listingId": { "type": "string", "format": "uuid" },
-          "sellerId": { "type": "string", "format": "uuid" },
-          "status": { "$ref": "#/components/schemas/OrderStatus" },
-          "title": { "type": "string" },
-          "price": { "$ref": "#/components/schemas/Price" }
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "listingId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sellerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OrderStatus"
+          },
+          "title": {
+            "type": "string"
+          },
+          "price": {
+            "$ref": "#/components/schemas/Price"
+          }
         }
       },
       "CommandResult": {
@@ -5751,8 +7719,12 @@
           },
           "commitment": {
             "anyOf": [
-              { "$ref": "#/components/schemas/ProductCommitment" },
-              { "type": "null" }
+              {
+                "$ref": "#/components/schemas/ProductCommitment"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "commitmentVersion": {
@@ -6293,7 +8265,10 @@
               "$ref": "#/components/schemas/OrderSummary"
             }
           },
-          "total": { "type": "integer", "minimum": 0 },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
           "page": {
             "type": "integer",
             "minimum": 1
@@ -6462,52 +8437,147 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "page": { "type": "string", "pattern": "^[1-9][0-9]*$", "description": "Page 1–1000" },
-          "limit": { "type": "string", "pattern": "^[1-9][0-9]*$", "description": "Items 1–50" },
-          "type": { "$ref": "#/components/schemas/ListingType" },
-          "category": { "type": "string", "minLength": 1, "maxLength": 50 },
-          "currency": { "$ref": "#/components/schemas/Currency" },
-          "keyword": { "type": "string", "minLength": 1, "maxLength": 100 },
-          "sort": { "type": "string", "enum": ["newest", "price_asc", "price_desc"] },
-          "quoteId": { "type": "string", "format": "uuid", "description": "Required for later price-sorted pages when currency is omitted. With a currency filter and no quoteId, sort uses original-currency amounts, returns quote=null and needs no quoteId on later pages. A supplied quoteId still selects that FX snapshot until expiresAt." },
-          "sellerId": { "type": "string", "format": "uuid" }
+          "page": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$",
+            "description": "Page 1–1000"
+          },
+          "limit": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$",
+            "description": "Items 1–50"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ListingType"
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "keyword": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "newest",
+              "price_asc",
+              "price_desc"
+            ]
+          },
+          "quoteId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Required for later price-sorted pages when currency is omitted. With a currency filter and no quoteId, sort uses original-currency amounts, returns quote=null and needs no quoteId on later pages. A supplied quoteId still selects that FX snapshot until expiresAt."
+          },
+          "sellerId": {
+            "type": "string",
+            "format": "uuid"
+          }
         }
       },
       "OwnListingSearchInput": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "page": { "type": "string", "pattern": "^[1-9][0-9]*$" },
-          "limit": { "type": "string", "pattern": "^[1-9][0-9]*$" },
-          "type": { "$ref": "#/components/schemas/ListingType" },
-          "category": { "type": "string", "minLength": 1, "maxLength": 50 },
-          "currency": { "$ref": "#/components/schemas/Currency" },
-          "keyword": { "type": "string", "minLength": 1, "maxLength": 100 },
-          "sort": { "type": "string", "enum": ["newest", "price_asc", "price_desc"] },
-          "quoteId": { "type": "string", "format": "uuid" },
-          "publicationStatus": { "type": "string", "enum": ["published", "withdrawn"] }
+          "page": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "limit": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ListingType"
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "keyword": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "newest",
+              "price_asc",
+              "price_desc"
+            ]
+          },
+          "quoteId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "publicationStatus": {
+            "type": "string",
+            "enum": [
+              "published",
+              "withdrawn"
+            ]
+          }
         }
       },
       "SellerReviewInput": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["rating"],
-        "properties": { "rating": { "type": "integer", "minimum": 1, "maximum": 5 } }
+        "required": [
+          "rating"
+        ],
+        "properties": {
+          "rating": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          }
+        }
       },
       "SellerProfile": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "displayName", "reputation"],
+        "required": [
+          "id",
+          "displayName",
+          "reputation"
+        ],
         "properties": {
-          "id": { "type": "string", "format": "uuid" },
-          "displayName": { "type": "string" },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "displayName": {
+            "type": "string"
+          },
           "reputation": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["rating", "ratingCount"],
+            "required": [
+              "rating",
+              "ratingCount"
+            ],
             "properties": {
-              "rating": { "type": "string", "pattern": "^[1-5]\\.[0-9]{2}$", "nullable": true },
-              "ratingCount": { "type": "integer", "minimum": 0 }
+              "rating": {
+                "type": "string",
+                "pattern": "^[1-5]\\.[0-9]{2}$",
+                "nullable": true
+              },
+              "ratingCount": {
+                "type": "integer",
+                "minimum": 0
+              }
             }
           }
         }
@@ -6568,6 +8638,34 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 18
+          }
+        }
+      },
+      "OrderHistoryBundle": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "deliveries",
+          "issues",
+          "refunds",
+          "settlements",
+          "events"
+        ],
+        "properties": {
+          "deliveries": {
+            "$ref": "#/components/schemas/DeliveryPage"
+          },
+          "issues": {
+            "$ref": "#/components/schemas/IssuePage"
+          },
+          "refunds": {
+            "$ref": "#/components/schemas/RefundPage"
+          },
+          "settlements": {
+            "$ref": "#/components/schemas/SettlementPage"
+          },
+          "events": {
+            "$ref": "#/components/schemas/EventPage"
           }
         }
       }
