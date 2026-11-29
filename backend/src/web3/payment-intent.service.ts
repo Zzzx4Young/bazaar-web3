@@ -277,7 +277,7 @@ export class PaymentIntentService {
     if (!terms) throw new DomainError('WALLET_UNAVAILABLE')
     return this.read(auth, terms.initialIntentId)
   }
-  private async record(tx: Transaction, id: string): Promise<IssuanceRecord> {
+  private async record(tx: Transaction, id: string, replacementEpoch?: string): Promise<IssuanceRecord> {
     const i = await tx.paymentIntent.findUnique({ where: { id } })
     if (!i) throw new DomainError('NOT_FOUND')
     const t = await tx.paymentOrderTerms.findUnique({ where: { orderId: i.orderId } })
@@ -304,11 +304,10 @@ export class PaymentIntentService {
       p.token !== this.config.token ||
       p.amountAtoms !== snap.amountAtoms ||
       p.seller !== snap.sellerWallet ||
-      p.stockId !== stock.stockId ||
-      (await this.wallets.recoveryEpoch()) !== t.recoveryEpoch
+      p.stockId !== stock.stockId
     )
       throw new DomainError('WALLET_UNAVAILABLE')
-    const record: IssuanceRecord = {
+    let record: IssuanceRecord = {
       id: i.id,
       orderId: i.orderId,
       listingId: t.listingId,
@@ -320,6 +319,10 @@ export class PaymentIntentService {
       permit: p,
       previousIntentId: i.previousIntentId
     }
+    if ((await this.wallets.recoveryEpoch()) !== t.recoveryEpoch) {
+      if (!this.journal.bindOrderEpoch) throw new DomainError('WALLET_UNAVAILABLE')
+      record = await this.journal.bindOrderEpoch(record, t.initialIntentId, replacementEpoch)
+    }
     if (p.stockGeneration !== stock.generation || p.previousOrderId !== stock.previousOrderId) {
       const state = await tx.paymentIntentState.findUnique({ where: { intentId: id } })
       if (state?.status !== 'funded' || !this.journal.assertHistoricalRefund)
@@ -328,7 +331,7 @@ export class PaymentIntentService {
     }
     return record
   }
-  private async readInternal(auth: Authenticated, id: string) {
+  private async readInternal(auth: Authenticated, id: string, replacementEpoch?: string) {
     auth = await this.authenticated(auth)
     if (this.config.chainDeployment)
       await this.journal.assertBusinessBasis?.(
@@ -339,7 +342,7 @@ export class PaymentIntentService {
     if (!original) throw new DomainError('NOT_FOUND')
     const loaded = await transact(this.client, async (tx) => {
       await this.lockOrder(tx, auth, original.orderId)
-      const r = await this.record(tx, id),
+      const r = await this.record(tx, id, replacementEpoch),
         state = await tx.paymentIntentState.findUnique({ where: { intentId: id } })
       const stock = await tx.testnetStock.findUniqueOrThrow({ where: { listingId: r.listingId } })
       if (!state) throw new DomainError('WALLET_UNAVAILABLE')
@@ -364,7 +367,7 @@ export class PaymentIntentService {
         const signed = await this.signer.sign(loaded.r.permit)
         await transact(this.client, async (tx) => {
           await this.lockOrder(tx, auth, loaded.r.orderId)
-          await this.record(tx, id)
+          await this.record(tx, id, replacementEpoch)
           await assertChainGate(tx, this.config, true)
           const state = await tx.paymentIntentState.findUniqueOrThrow({ where: { intentId: id } })
           const stock = await tx.testnetStock.findUniqueOrThrow({ where: { listingId: loaded.r.listingId } })
@@ -545,6 +548,7 @@ export class PaymentIntentService {
     oldId: string
   ) {
     auth = await this.authenticated(auth)
+    let replacementEpoch: string | undefined
     const id = await transact(this.client, async (tx) => {
       const order = await this.lockOrder(tx, auth, orderId)
       const replay = await this.request(tx, auth, 'replace', key, { orderId, oldId })
@@ -575,10 +579,13 @@ export class PaymentIntentService {
       if ((await this.verify(r, s)) !== 'invalid') throw new DomainError('STATE_CONFLICT')
       await this.journal.resolve(r, 'invalid', s)
       const next = await this.append(tx, orderId, orderTerms(r.permit), oldId)
+      // This capability exists only for a newly appended replacement. Replaying
+      // an unknown pre-restore intent must not promote it to the current epoch.
+      replacementEpoch = await this.wallets.recoveryEpoch()
       await this.request(tx, auth, 'replace', key, { orderId, oldId }, next)
       return next
     })
-    return this.read(auth, id)
+    return this.readInternal(auth, id, replacementEpoch)
   }
   private async closeOrderInternal(auth: Authenticated, orderId: string, key: string) {
     auth = await this.authenticated(auth)
