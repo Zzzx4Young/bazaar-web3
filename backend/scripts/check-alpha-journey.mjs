@@ -167,7 +167,7 @@ try {
   runtimeUrl.username = runtimeRole
   runtimeUrl.password = runtimePassword
   app = await createApp(
-    readConfig({ DATABASE_URL: runtimeUrl.toString(), APP_ORIGIN: origin }),
+    readConfig({ DATABASE_URL: runtimeUrl.toString(), APP_ORIGIN: origin, TRUSTED_PROXY_CIDRS: '127.0.0.1/32' }),
     false,
     { logRequest: (entry) => requestLogs.push(entry), mediaStore }
   )
@@ -235,6 +235,7 @@ try {
     if (request.method() !== 'POST' || !new URL(response.url()).pathname.startsWith('/api/orders')) return
     const commandKey = request.headers()['idempotency-key']
     if (commandKey) commandResponses.push({ commandKey, status: response.status(),
+      httpAttemptId: request.headers()['x-request-id'],
       applicationRequestId: response.headers()['x-application-request-id'] })
   })
   await sellerContext.tracing.start({ screenshots: true, snapshots: true, sources: true })

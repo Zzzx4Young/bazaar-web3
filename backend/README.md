@@ -200,7 +200,8 @@ Alpha 模拟结算阶段保持现有订单与交付权限；真实资金操作�
 
 `POST /api/health/live` 检查进程；`POST /api/health/ready` 查询数据库。
 前端 Origin 必须等于 `APP_ORIGIN`（默认 `http://localhost:3000`），写请求携带会话 Cookie
-和 CSRF token。每个响应带 `X-Request-Id`；错误和脱敏日志使用同一 ID。
+和 CSRF token。后端每次生成独立 UUID v4，作为 `X-Application-Request-Id` / `X-Request-Id`；
+错误和脱敏日志使用同一 ID，客户端同名头不能覆盖它，幂等键与每次 HTTP 尝试 ID 独立。
 汇率快照有效期为 1 小时，过期且供应商不可用时排序返回 `FX_UNAVAILABLE`。
 指定单一 `currency` 且未提供 `quoteId` 的价格排序直接比较该币种原始金额，
 返回 `quote=null`、`priceUsd=null`，后续页无需 `quoteId`；混合币种排序仍必须使用
@@ -215,9 +216,14 @@ Alpha 模拟结算阶段保持现有订单与交付权限；真实资金操作�
 反向代理部署可设置 `TRUSTED_PROXY_CIDRS`（逗号分隔 IP/CIDR），使登录限流使用客户端 IP；
 默认关闭，非可信来源的 `X-Forwarded-For` 被忽略，代理链从最近端向外停在第一个非可信节点。
 配置只应包含实际代理地址；入口必须覆盖或安全追加转发头，网络访问应限制到这些代理。
-Next.js 的 `/api` rewrite 会保留已有转发头，不能单独作为头部清洗入口；公网部署需先由
-可信入口清洗，再经 Next.js 转发，或让可信入口直接代理 `/api` 到后端。
-本机开发保持默认关闭；不要仅为区分浏览器而信任 loopback 上未清洗的 Next.js rewrite。
+Next.js 的 `/api` route handler 重新生成 proxy UUID，并覆盖转发头：`X-Forwarded-For`
+固定为 `127.0.0.1`（代理边界标识，不声明浏览器真实 IP），host/proto 取当前请求 URL。
+因此经 Next 的限流按同一代理入口聚合，客户端不能利用自带转发头切换限流身份；
+需要真实客户端 IP 的部署应由可信入口清洗并直接代理 `/api` 到后端。
+`./start.sh` 与 Alpha/V2/Web3 浏览器 fixture 显式信任实际 Next 来源 `127.0.0.1/32`；
+其他启动方式默认仍关闭，手动启动本地 Next/API 时需显式配置这一 CIDR 才关联 proxy ID。
+遥测仅在 Fastify 验证的转发链含可信 socket peer 和下一跳时接受 proxy UUID；缺转发链
+或信任关闭时记录 `proxyRequestId: null`。CIDR 信任是来源信任，不认证该来源上的其他进程。
 连接池参数集中在 `database-policy.ts`，支持 `DB_POOL_MAX`（默认 5，范围 1–100）、
 `DB_CONNECT_TIMEOUT_MS`（默认 3000）、`DB_IDLE_TIMEOUT_MS`（默认 10000）和
 `DB_STATEMENT_TIMEOUT_MS`（默认 3000）；超时范围为 1–600000 毫秒，禁止禁用超时。

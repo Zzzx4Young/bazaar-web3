@@ -43,7 +43,9 @@ test('real PostgreSQL readiness, failure mapping, and reconnection', async (cont
         const requestId = `health-${run}-${path}`
         const response = await app.inject({ method: 'POST', url: `/api/health/${path}`, headers: { origin: config.appOrigin, 'content-type': 'application/json', 'x-request-id': requestId }, payload: {} })
         assert.equal(response.statusCode, 200)
-        assert.equal(response.headers['x-request-id'], requestId)
+        assert.notEqual(response.headers['x-request-id'], requestId)
+        assert.match(response.headers['x-request-id'], /^[0-9a-f-]{36}$/)
+        assert.equal(response.headers['x-application-request-id'], response.headers['x-request-id'])
         if (path === 'live') assert.deepEqual(response.json(), { status: 'ok' })
         else {
           assert.equal(response.json().status, 'ok')

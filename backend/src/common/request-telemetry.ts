@@ -2,7 +2,7 @@ import { safeFailure } from './failure-diagnostics.js'
 import { randomUUID } from 'node:crypto'
 import type { FastifyReply, FastifyRequest } from 'fastify'
 
-const requestIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/
+const proxyIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 export interface RequestLogEntry {
   event: 'http_request'
@@ -34,13 +34,14 @@ export class RequestTelemetry {
   private readonly states = new WeakMap<FastifyRequest, RequestState>()
 
   start(request: FastifyRequest, reply: FastifyReply) {
-    const supplied = request.headers['x-request-id']
-    request.id =
-      typeof supplied === 'string' && requestIdPattern.test(supplied) ? supplied : randomUUID()
+    request.id = randomUUID()
+    // Fastify builds ips using the configured trustProxy CIDRs, starting at the
+    // socket peer. A second hop exists only if that peer is trusted. Missing
+    // forwarding metadata (or trustProxy=false) fails closed. Never use client IP.
+    const trustedProxy = (request.ips?.length ?? 0) > 1
     const proxyId = request.headers['x-proxy-request-id']
     const proxyRequestId =
-      typeof proxyId === 'string' &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(proxyId)
+      trustedProxy && typeof proxyId === 'string' && proxyIdPattern.test(proxyId)
         ? proxyId
         : null
     this.states.set(request, { startedAt: process.hrtime.bigint(), proxyRequestId })

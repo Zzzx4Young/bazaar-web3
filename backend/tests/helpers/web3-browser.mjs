@@ -98,6 +98,7 @@ export async function web3BrowserFixture(origin, diagnostics = {}) {
     const cfg = readConfig({
       DATABASE_URL: db.url.toString(),
       APP_ORIGIN: origin,
+      TRUSTED_PROXY_CIDRS: '127.0.0.1/32',
       GOOGLE_CLIENT_ID: 'test-only-browser-client',
       GOOGLE_CLIENT_SECRET: randomBytes(32).toString('hex')
     })

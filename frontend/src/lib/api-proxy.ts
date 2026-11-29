@@ -22,9 +22,17 @@ const hopHeaders = [
   'transfer-encoding',
   'upgrade'
 ]
-function stripHopHeaders(headers: Headers) {
-  const nominated = headers.get('connection')?.split(',') ?? []
-  for (const name of [...nominated.map((s) => s.trim()).filter(Boolean), ...hopHeaders]) {
+const headerToken = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
+class InvalidConnectionHeader extends Error {
+  constructor(readonly source: 'client' | 'upstream') {
+    super('Invalid Connection header')
+  }
+}
+function stripHopHeaders(headers: Headers, source: 'client' | 'upstream') {
+  const nominated = (headers.get('connection')?.split(',') ?? []).map((s) => s.trim()).filter(Boolean)
+  // Validate the whole list before Headers.delete can throw on an invalid name.
+  if (nominated.some((name) => !headerToken.test(name))) throw new InvalidConnectionHeader(source)
+  for (const name of [...nominated, ...hopHeaders]) {
     headers.delete(name)
   }
 }
@@ -129,9 +137,13 @@ export async function proxyApiRequest(
     target.pathname = incoming.pathname
     target.search = incoming.search
     const headers = new Headers(request.headers)
-    stripHopHeaders(headers)
+    stripHopHeaders(headers, 'client')
     for (const name of ['host', 'x-request-id', 'x-application-request-id', 'x-status-source'])
       headers.delete(name)
+    // Next's Request API does not authenticate a client's forwarded IP. Collapse
+    // it to this proxy boundary so trusting the Next peer cannot enable IP spoofing.
+    headers.set('x-forwarded-for', '127.0.0.1')
+    headers.set('x-forwarded-proto', incoming.protocol.slice(0, -1))
     headers.set('x-forwarded-host', incoming.host)
     headers.set('x-proxy-request-id', proxyRequestId)
     headers.set('accept-encoding', 'identity')
@@ -152,7 +164,12 @@ export async function proxyApiRequest(
     applicationRequestId = appId && uuid.test(appId) ? appId : null
     statusSource = applicationRequestId ? 'application' : 'upstream'
     const outgoing = new Headers(upstream.headers)
-    stripHopHeaders(outgoing)
+    try {
+      stripHopHeaders(outgoing, 'upstream')
+    } catch (error) {
+      await upstream.body?.cancel().catch(() => {})
+      throw error
+    }
     // Fetch decodes compressed responses even if an upstream ignores identity encoding.
     if (outgoing.has('content-encoding')) {
       outgoing.delete('content-encoding')
@@ -163,32 +180,25 @@ export async function proxyApiRequest(
     outgoing.delete('x-request-id')
     outgoing.delete('x-application-request-id')
     if (applicationRequestId) outgoing.set('x-application-request-id', applicationRequestId)
-    const isNullBody = [204, 205, 304].includes(upstream.status)
-    if (isNullBody && upstream.body) {
-      upstream.body.cancel().catch(() => {})
-    }
-    const body = !isNullBody && upstream.body ? tracked(upstream.body, true) : null
+    const body = upstream.body ? tracked(upstream.body, true) : null
     if (!body) cleanup()
     response = new Response(body, { status: upstream.status, headers: outgoing })
   } catch (error) {
     cleanup()
-    statusSource = 'proxy'
+    const invalidConnection = error instanceof InvalidConnectionHeader
+    const clientError = invalidConnection && error.source === 'client'
+    statusSource = invalidConnection && error.source === 'upstream' ? 'upstream' : 'proxy'
     applicationRequestId = null
-    if (request.signal.aborted && !expired) {
-      failure = { class: 'AbortError', codes: ['ABORT_ERR'] }
-      response = Response.json(
-        { code: 'ABORTED', retryable: false, requestId: proxyRequestId },
-        { status: 499 }
-      )
-    } else {
+    if (!invalidConnection) {
       failure = expired
         ? { class: 'TimeoutError', codes: ['ETIMEDOUT'] }
         : safeTransportFailure(error)
-      response = Response.json(
-        { code: 'UNAVAILABLE', retryable: true, requestId: proxyRequestId },
-        { status: 502 }
-      )
     }
+    response = Response.json(
+      { code: clientError ? 'INVALID_INPUT' : 'UNAVAILABLE', retryable: !clientError,
+        requestId: proxyRequestId },
+      { status: clientError ? 400 : 502 }
+    )
   }
   response.headers.set('x-proxy-request-id', proxyRequestId)
   response.headers.set('x-request-id', applicationRequestId ?? proxyRequestId)

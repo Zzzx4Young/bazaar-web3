@@ -27,7 +27,7 @@ export async function authenticatedPost<T>(
       body: JSON.stringify(body),
       headers: {
         'X-CSRF-Token': view.csrfToken,
-        ...(key ? { 'Idempotency-Key': key, 'X-Request-Id': key } : {})
+        ...(key ? { 'Idempotency-Key': key } : {})
       }
     })
   } catch (error) {
