@@ -3,6 +3,7 @@ import { type PrismaClient } from '../generated/prisma/client.js'
 import { DomainError } from '../common/domain-error.js'
 import { idInput, objectInput, textInput } from '../common/input.js'
 import { transact } from '../database/transaction.js'
+import { versionTestnetPrice } from '../web3/testnet-price.js'
 import { OrderCommands } from '../orders/order-commands.js'
 import { lockListing } from './listing-lock.js'
 import { commitmentVersion, publicSourceUrl } from './product-commitment.js'
@@ -121,6 +122,7 @@ export class ListingReviewService {
           reason
         }
       })
+      await versionTestnetPrice(tx, listing, listing.version + 1)
       await tx.listing.update({
         where: { id },
         data: {
@@ -133,7 +135,7 @@ export class ListingReviewService {
         }
       })
       const orders = await tx.order.findMany({
-        where: { listingId: id, status: { in: openStatuses }, transactionPausedAt: null },
+        where: { listingId: id, settlementMode: 'simulated', status: { in: openStatuses }, transactionPausedAt: null },
         select: { id: true, status: true }
       })
       if (orders.length > 0) {
@@ -299,6 +301,7 @@ export class ListingReviewService {
           reason
         }
       })
+      await versionTestnetPrice(tx, listing, listing.version + 1)
       await tx.listing.update({
         where: { id },
         data: {
@@ -310,7 +313,7 @@ export class ListingReviewService {
       })
       if (next === 'clear') {
         const orders = await tx.order.findMany({
-          where: { listingId: id, status: { in: openStatuses }, transactionPausedAt: { not: null } },
+          where: { listingId: id, settlementMode: 'simulated', status: { in: openStatuses }, transactionPausedAt: { not: null } },
           select: { id: true, status: true }
         })
         if (orders.length > 0) {
