@@ -37,9 +37,27 @@ export async function privateCliFixture(t) {
   })
   const admin = await connect(base)
   cleanup.push(() => admin.onModuleDestroy())
+  const dropWhenIdle = async (capability, database) => {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const sessions = await admin.client.$queryRaw`
+        SELECT backend_type AS "backendType" FROM pg_stat_activity WHERE datname=${database}`
+      if (sessions.some((s) => s.backendType !== 'autovacuum worker'))
+        throw new Error('Owned CLI database still has fixture or foreign sessions')
+      if (!sessions.length) {
+        try { return await capability.drop() } catch (error) {
+          // A background vacuum may start during CHECKPOINT. Retry only this
+          // session refusal; failed CHECKPOINT/identity/DROP errors stay fatal.
+          if (error.message !== 'Owned database still has sessions; disconnect fixture clients first')
+            throw error
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+    throw new Error('Owned CLI database did not become idle; left intact')
+  }
   const name = 't10_entry_' + randomUUID().replaceAll('-', '')
   const owned = await createOwnedDatabase(admin, name)
-  cleanup.push(() => owned.drop())
+  cleanup.push(() => dropWhenIdle(owned, name))
   const business = new URL(base)
   business.pathname = '/' + name
   const db = await sandbox(business)
@@ -152,7 +170,7 @@ export async function privateCliFixture(t) {
   const restore = async (id, override = {}) => {
     const targetName = 'bazaar_web3_restore_' + randomUUID().replaceAll('-', '')
     const targetOwned = await createOwnedDatabase(admin, targetName)
-    cleanup.push(() => targetOwned.drop())
+    cleanup.push(() => dropWhenIdle(targetOwned, targetName))
     const url = new URL(db.url)
     url.pathname = '/' + targetName
     const target = await connect(url)
