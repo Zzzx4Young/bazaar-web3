@@ -591,8 +591,12 @@ test('A04 review: reconcile-first after initial journal failure recovers origina
   const t = await setup()
   try {
     const key = randomUUID(),
-      authorize = t.journal.authorize.bind(t.journal)
+      authorize = t.journal.authorize.bind(t.journal),
+      prepare = t.journal.prepareReconciliation.bind(t.journal)
     t.journal.authorize = async () => {
+      throw new Error('journal unavailable before initial commit')
+    }
+    t.journal.prepareReconciliation = async () => {
       throw new Error('journal unavailable before initial commit')
     }
     await assert.rejects(t.create(key), /journal unavailable/)
@@ -608,6 +612,7 @@ test('A04 review: reconcile-first after initial journal failure recovers origina
       'issued'
     )
     t.journal.authorize = authorize
+    t.journal.prepareReconciliation = prepare
     assert.equal((await t.service.reconcile(t.user, i.id)).status, 'expired')
     await t.service.closeOrder(t.user, i.orderId, randomUUID())
     assert.equal((await t.db.client.testnetStock.findFirstOrThrow()).state, 'free')
@@ -990,3 +995,90 @@ for (const revoke of [false, true]) {
     } finally { await t.close() }
   })
 }
+
+for (const outcome of ['invalid', 'funded']) test(`W01 independent ${outcome} commit survives rollback and failed reconciling marker without reopening signing`, async () => {
+  const t = await setup()
+  try {
+    const a = await t.create()
+    t.setChain(outcome === 'funded' ? { state: 'Funded' } : { revoked: true })
+    const resolve = t.journal.resolve.bind(t.journal)
+    let fail = true
+    t.journal.resolve = async (...args) => {
+      await resolve(...args)
+      if (fail) { fail = false; throw new Error('business transaction abort after durable independent resolution') }
+    }
+    const mark = t.db.client.paymentIntentState.updateMany.bind(t.db.client.paymentIntentState)
+    t.db.client.paymentIntentState.updateMany = async () => { throw new Error('business database unavailable for failure marker') }
+    try { await assert.rejects(t.service.reconcile(t.user, a.intentId), /business database unavailable/) }
+    finally { t.db.client.paymentIntentState.updateMany = mark }
+    assert.equal((await t.db.client.paymentIntentState.findUniqueOrThrow({where:{intentId:a.intentId}})).status, 'issued')
+    assert.equal((await t.security.client.$queryRaw`SELECT "outcome" FROM "PaymentLedgerResolution"`)[0].outcome, outcome)
+    await assert.rejects(t.service.read(t.user, a.intentId), /WALLET_UNAVAILABLE/)
+    const signatureCount = await t.db.client.paymentSignature.count()
+    const original = await t.service.record(t.db.client, a.intentId)
+    await assert.rejects(t.journal.prepareReconciliation({ ...original, digest: '0x' + '9'.repeat(64) }), /WALLET_UNAVAILABLE/)
+    // A fresh but conflicting observation must not rewrite the immutable decision.
+    t.setChain(outcome === 'funded' ? { state: 'None', revoked: true } : { state: 'Funded', revoked: false })
+    await assert.rejects(t.service.reconcile(t.user, a.intentId), /WALLET_UNAVAILABLE/)
+    assert.equal((await t.security.client.$queryRaw`SELECT "outcome" FROM "PaymentLedgerResolution"`)[0].outcome, outcome)
+    t.setChain(outcome === 'funded' ? { state: 'Funded', revoked: false } : { state: 'None', revoked: true })
+    const result = await t.service.reconcile(t.user, a.intentId)
+    assert.equal(result.status, outcome === 'funded' ? 'funded' : 'revoked')
+    assert.equal(await t.db.client.paymentSignature.count(), signatureCount)
+    assert.equal((await t.security.client.$queryRaw`SELECT 1 FROM "PaymentLedgerResolution"`).length, 1)
+    if (outcome === 'funded') {
+      await assert.rejects(t.service.closeOrder(t.user, a.orderId, randomUUID()), /STATE_CONFLICT/)
+      await assert.rejects(t.service.replaceIntent(t.user, a.orderId, randomUUID(), a.intentId), /STATE_CONFLICT/)
+      assert.equal((await t.db.client.testnetStock.findFirstOrThrow()).activeOrderId, a.orderId)
+    } else {
+      await t.service.closeOrder(t.user, a.orderId, randomUUID())
+      const next = await t.create()
+      assert.notEqual(next.orderId, a.orderId)
+      assert.equal(next.permit.stockId, a.permit.stockId)
+      assert.equal((await t.db.client.testnetStock.findFirstOrThrow()).activeOrderId, next.orderId)
+      const oldView = await t.service.read(t.user, a.intentId)
+      assert.equal(oldView.status, 'revoked') // Historical reads do not grant signing authority.
+      assert.equal(oldView.protection, 'released')
+      await assert.rejects(t.journal.authorize(await t.service.record(t.db.client, a.intentId)), /WALLET_UNAVAILABLE/)
+      assert.equal((await t.db.client.testnetStock.findFirstOrThrow()).activeOrderId, next.orderId)
+    }
+  } finally { await t.close() }
+})
+
+for (const outcome of ['invalid', 'funded']) test(`W01 SIGKILL after durable ${outcome} resolution leaves issued business state and a new service repairs it`, async () => {
+  const { fork } = await import('node:child_process')
+  const { once } = await import('node:events')
+  const t = await setup()
+  let child
+  try {
+    const a = await t.create()
+    t.setChain(outcome === 'funded' ? { state: 'Funded' } : { revoked: true })
+    child = fork(new URL('./helpers/payment-reconcile-child.mjs', import.meta.url), [], {stdio:['ignore','ignore','ignore','ipc']})
+    const ready = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('child checkpoint deadline')), 15000)
+      child.once('message', value => {
+        clearTimeout(timer)
+        if (value.stage === 'independent-committed-before-business-commit') resolve()
+        else reject(new Error(JSON.stringify(value)))
+      })
+      child.once('error', error => { clearTimeout(timer); reject(error) })
+      child.once('exit', code => { clearTimeout(timer); reject(new Error('child exited before checkpoint: '+code)) })
+    })
+    child.send({businessUrl:t.db.url.toString(),securityUrl:t.security.url.toString(),ledgerId:t.security.id,
+      user:t.user,config:t.config,intentId:a.intentId,observation:await t.observer.readIntent(a.permit)})
+    await ready
+    const exited = once(child, 'exit')
+    child.kill('SIGKILL')
+    assert.deepEqual(await exited, [null, 'SIGKILL'])
+    assert.equal((await t.db.client.paymentIntentState.findUniqueOrThrow({where:{intentId:a.intentId}})).status, 'issued')
+    assert.equal((await t.security.client.$queryRaw`SELECT "outcome" FROM "PaymentLedgerResolution"`)[0].outcome, outcome)
+    await assert.rejects(t.service.read(t.user, a.intentId), /WALLET_UNAVAILABLE/)
+    assert.equal((await t.service.reconcile(t.user, a.intentId)).status, outcome === 'funded' ? 'funded' : 'revoked')
+    assert.equal((await t.security.client.$queryRaw`SELECT 1 FROM "PaymentLedgerResolution"`).length, 1)
+  } finally {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit'); child.kill('SIGKILL'); await exited
+    }
+    await t.close()
+  }
+})

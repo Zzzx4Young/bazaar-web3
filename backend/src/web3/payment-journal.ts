@@ -33,6 +33,7 @@ export interface PaymentJournal {
   assertHistoricalRefund?(record: IssuanceRecord): Promise<void>
   assertUnfundedSuccessor?(record: IssuanceRecord, state: VerifiedIntentState): Promise<void>
   authorize(record: IssuanceRecord): Promise<void>
+  prepareReconciliation(record: IssuanceRecord): Promise<void>
   resolve(
     record: IssuanceRecord,
     outcome: 'invalid' | 'funded',
@@ -353,6 +354,14 @@ export class PostgresPaymentJournal implements PaymentJournal {
     return head
   }
   async authorize(r: IssuanceRecord) {
+    return this.ensureIssuance(r, false)
+  }
+  // Reconciliation may repair a business projection after the independent decision
+  // committed first. This never grants signing authority or changes that decision.
+  async prepareReconciliation(r: IssuanceRecord) {
+    return this.ensureIssuance(r, true)
+  }
+  private async ensureIssuance(r: IssuanceRecord, allowResolved: boolean) {
     await this.transaction(async (tx) => {
       const head = await this.head(tx, r)
       const [prior] = await tx.$queryRaw<
@@ -363,7 +372,7 @@ export class PostgresPaymentJournal implements PaymentJournal {
         const resolutions = await tx.$queryRaw<
           { id: number }[]
         >`SELECT 1 FROM "PaymentLedgerResolution" WHERE "intentId" = ${r.id}::uuid`
-        if (!isDeepStrictEqual(prior, r) || head?.intentId !== r.id || resolutions.length)
+        if (!isDeepStrictEqual(prior, r) || head?.intentId !== r.id || (!allowResolved && resolutions.length))
           throw new DomainError('WALLET_UNAVAILABLE')
         return
       }

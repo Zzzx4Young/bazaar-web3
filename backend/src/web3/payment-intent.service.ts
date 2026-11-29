@@ -505,9 +505,10 @@ export class PaymentIntentService {
             protection: stock.activeOrderId === r.orderId ? 'held' : 'released'
           }
         }
-        // An original committed tuple can complete its independent registration,
-        // but a failed registration must remain issued and recoverable.
-        if (state.status === 'issued') await this.journal.authorize(r)
+        // Reconcile an exact committed tuple even if its independent outcome
+        // survived a lost business projection. Signing still uses authorize(),
+        // which rejects resolved intents.
+        await this.journal.prepareReconciliation(r)
         canMarkReconciling = true
         if (!this.observer) throw new DomainError('WALLET_UNAVAILABLE')
         const s = await this.observer.readIntent(r.permit, tx),
