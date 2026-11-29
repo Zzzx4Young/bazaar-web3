@@ -110,6 +110,8 @@ test('epoch proof: export only the authenticated consumption entry and its signe
   assert.deepEqual(proof.entry, entry)
   assert.deepEqual(proof.document.payload, published.checkpoint)
   assert.equal(proof.checkpointHash, published.checkpointHash)
+  assert.deepEqual(JSON.parse(proof.documentBytes), proof.document)
+  assert.equal(createHash('sha256').update(proof.documentBytes).digest('hex'), proof.checkpointHash)
   assert.equal(
     verify(
       null,
@@ -119,7 +121,7 @@ test('epoch proof: export only the authenticated consumption entry and its signe
     ),
     true
   )
-  assert.deepEqual(Object.keys(proof).sort(), ['checkpointHash', 'document', 'entry'])
+  assert.deepEqual(Object.keys(proof).sort(), ['checkpointHash', 'document', 'documentBytes', 'entry'])
   assert.deepEqual(Object.keys(proof.entry.records), ['RecoveryAuthorizationReceipt'])
   assert.equal(JSON.stringify(proof).includes('WalletLedgerMeta'), false)
   assert.equal(JSON.stringify(proof).includes(options.encryptionKey.toString('hex')), false)
@@ -129,6 +131,9 @@ test('epoch proof: export only the authenticated consumption entry and its signe
 test('epoch proof: missing or malformed nonce and altered custody material are rejected', async (t) => {
   const { store, receipt, options } = await publishedConsumption(t)
   await assert.rejects(store.recoveryConsumptionProof(randomUUID()), /CONSUMPTION_PROOF_MISSING/)
+  const wallet = (await store.recover()).entries.find((entry) => entry.namespace === 'wallet')
+  await assert.rejects(store.recoveryConsumptionProof(wallet.ledgerId), /CONSUMPTION_PROOF_MISSING/)
+  await assert.rejects(store.recoveryConsumptionProof(undefined), /INVALID_CONSUMPTION_NONCE/)
   await assert.rejects(store.recoveryConsumptionProof('../checkpoint-000000000001'), /INVALID_CONSUMPTION_NONCE/)
   const file = join(options.directory, 'checkpoint-000000000001', 'checkpoint.json')
   const document = JSON.parse(await readFile(file, 'utf8'))

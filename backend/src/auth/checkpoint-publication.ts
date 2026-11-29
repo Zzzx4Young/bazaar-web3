@@ -53,6 +53,7 @@ export interface PublicationReceipt {
 }
 export interface RecoveryConsumptionProof {
   document: { payload: PublicationCheckpoint; signature: string }
+  documentBytes: string
   entry: PublicationRecord
   checkpointHash: string
 }
@@ -295,7 +296,7 @@ export class LocalCheckpointPublicationStore {
   // ledger records or custody keys. Consumers must still verify the pinned
   // signature and the exact authorization/nonce binding before using the proof.
   async recoveryConsumptionProof(nonce: string): Promise<RecoveryConsumptionProof> {
-    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(nonce))
+    if (typeof nonce !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(nonce))
       throw new Error('INVALID_CONSUMPTION_NONCE')
     const current = await this.recover()
     const at = current.entries.findIndex(
@@ -321,6 +322,7 @@ export class LocalCheckpointPublicationStore {
       throw new Error('CONSUMPTION_PROOF_MISMATCH')
     return {
       document: { payload: document.payload, signature: document.signature },
+      documentBytes: bytes.toString(),
       entry,
       checkpointHash: receipt.checkpointHash
     }
