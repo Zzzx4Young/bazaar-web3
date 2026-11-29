@@ -210,7 +210,7 @@ export function fileSessionGuard(user: Authenticated, auth: AuthService): FileGu
   return async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "Account" WHERE "id"=${user.account.id}::uuid FOR UPDATE`
     await tx.$queryRaw`SELECT "tokenHash" FROM "Session" WHERE "tokenHash"=${user.tokenHash} FOR UPDATE`
-    const current = await auth.authenticate('bazaar_session=' + user.token)
+    const current = await auth.authenticate('bazaar_session=' + user.token, tx)
     if (current.account.id !== user.account.id) throw new DomainError('UNAUTHENTICATED')
   }
 }

@@ -119,12 +119,15 @@ export class AuthService {
     const gate = await tx.privateRecoveryState.findUnique({ where: { singleton: true } })
     if (gate && gate.status !== 'active') throw new DomainError('WALLET_UNAVAILABLE')
   }
-  async authenticate(cookie: string | undefined): Promise<Authenticated> {
+  async authenticate(
+    cookie: string | undefined,
+    tx: Transaction | PrismaClient = this.client
+  ): Promise<Authenticated> {
     const token = this.token(cookie)
     if (!token) throw new DomainError('UNAUTHENTICATED')
-    await this.assertRecovery()
+    await this.assertRecovery(tx)
     const tokenHash = digest(token)
-    const session = await this.client.session.findUnique({
+    const session = await tx.session.findUnique({
       where: { tokenHash },
       include: { account: true }
     })
@@ -154,7 +157,7 @@ export class AuthService {
           head.bindingVersion !== session.walletBindingVersion
         )
           throw new DomainError('UNAUTHENTICATED')
-        const row = await this.client.walletIdentity.findUnique({
+        const row = await tx.walletIdentity.findUnique({
           where: {
             accountId_chainId: {
               accountId: session.accountId,

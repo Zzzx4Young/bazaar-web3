@@ -1,3 +1,4 @@
+import type { Transaction } from '../database/transaction.js'
 import type { ObservedOrder } from './escrow-state.js'
 import type { PrismaClient } from '../generated/prisma/client.js'
 import { DualChainObserver, unavailable, contradiction } from './chain-observer.js'
@@ -20,7 +21,7 @@ export interface VerifiedIntentState {
   predecessor?: ObservedOrder
 }
 export interface PaymentChainObserver {
-  readIntent(permit: PaymentPermit): Promise<VerifiedIntentState>
+  readIntent(permit: PaymentPermit, tx?: Transaction): Promise<VerifiedIntentState>
 }
 
 // Read existing accepted progress before allowing T04 to retire/release an intent.
@@ -29,8 +30,8 @@ export class CheckpointPaymentObserver implements PaymentChainObserver {
     readonly client: PrismaClient,
     readonly observer: DualChainObserver
   ) {}
-  async readIntent(permit: PaymentPermit) {
-    const cursor = await this.client.scanCheckpoint.findUnique({
+  async readIntent(permit: PaymentPermit, tx: Transaction = this.client) {
+    const cursor = await tx.scanCheckpoint.findUnique({
       where: { scope: chainScope(this.observer.config) }
     })
     if (
@@ -51,7 +52,7 @@ export class CheckpointPaymentObserver implements PaymentChainObserver {
       return unavailable('complete finalized projection pending')
     const state = await this.observer.readIntent(permit, head)
     if (state.orderState !== 'None') {
-      const projected = await this.client.escrowProjection.findUnique({
+      const projected = await tx.escrowProjection.findUnique({
         where: {
           scope_chainOrderId: {
             scope: chainScope(this.observer.config),

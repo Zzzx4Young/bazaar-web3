@@ -62,7 +62,7 @@ export class TransactionAttemptService {
   private async authorize(tx: Transaction, user: Authenticated, orderId: string) {
     await tx.$queryRaw`SELECT "id" FROM "Account" WHERE "id"=${user.account.id}::uuid FOR UPDATE`
     await tx.$queryRaw`SELECT "tokenHash" FROM "Session" WHERE "tokenHash"=${user.tokenHash} FOR UPDATE`
-    const current = await this.auth.authenticate('bazaar_session=' + user.token)
+    const current = await this.auth.authenticate('bazaar_session=' + user.token, tx)
     const o = await tx.order.findUnique({ where: { id: orderId } })
     if (
       current.account.id !== user.account.id ||
