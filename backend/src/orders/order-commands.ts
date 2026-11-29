@@ -7,7 +7,11 @@ import { lockListing } from '../listings/listing-lock.js'
 import { canPurchaseCommitment } from '../listings/product-commitment.js'
 import { requireActiveAccount } from '../accounts/require-active-account.js'
 import { idInput } from '../common/input.js'
-import { maxOrderExpiryBatchSize, orderExpiryBatchSize } from './order-expiry-policy.js'
+import {
+  maxOrderExpiryBatchSize,
+  orderExpiryBatchSize,
+  pendingPaymentAgeMs
+} from './order-expiry-policy.js'
 
 export type OrderExpiryCursor = string
 
@@ -335,6 +339,8 @@ export class OrderCommands {
                 break
               case 'pay':
                 requireStatus('pending_payment')
+                if (Date.now() - order.createdAt.getTime() >= pendingPaymentAgeMs)
+                  throw new DomainError('STATE_CONFLICT')
                 next = 'pending_delivery'
                 await settle('payment')
                 break

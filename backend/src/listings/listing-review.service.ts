@@ -5,7 +5,7 @@ import { idInput, objectInput, textInput } from '../common/input.js'
 import { transact } from '../database/transaction.js'
 import { OrderCommands } from '../orders/order-commands.js'
 import { lockListing } from './listing-lock.js'
-import { publicSourceUrl } from './product-commitment.js'
+import { commitmentVersion, publicSourceUrl } from './product-commitment.js'
 
 const openStatuses = ['pending_payment', 'pending_delivery', 'pending_acceptance', 'issue']
 const reviewHistoryLimit = 200
@@ -226,12 +226,31 @@ export class ListingReviewService {
       throw new DomainError('INVALID_INPUT')
     const reason = textInput(input.reason, 2000)
     return transact(this.client, async (tx) => {
-      const listing = await lockListing(tx, id)
+      const hint =
+        input.outcome === 'resume'
+          ? await tx.listing.findUnique({
+              where: { id },
+              select: { replacementOfListingId: true }
+            })
+          : null
+      const lockIds =
+        hint?.replacementOfListingId && hint.replacementOfListingId !== id
+          ? [id, hint.replacementOfListingId].sort()
+          : [id]
+      const locked = new Map<string, Awaited<ReturnType<typeof lockListing>>>()
+      for (const lockId of lockIds) {
+        locked.set(lockId, await lockListing(tx, lockId))
+      }
+      const listing = locked.get(id)!
       if (listing.reviewStatus !== 'paused') throw new DomainError('STATE_CONFLICT')
       if (input.outcome === 'resume' && listing.replacementOfListingId) {
-        const old = await lockListing(tx, listing.replacementOfListingId)
+        const old =
+          locked.get(listing.replacementOfListingId) ??
+          (await lockListing(tx, listing.replacementOfListingId))
         if (
-          (old.reviewStatus === 'clear' && old.commitmentVersion === 1 && old.commitment) ||
+          (old.reviewStatus === 'clear' &&
+            old.commitmentVersion === commitmentVersion &&
+            old.commitment) ||
           (await tx.order.count({
             where: { listingId: old.id, status: { in: openStatuses } }
           }))

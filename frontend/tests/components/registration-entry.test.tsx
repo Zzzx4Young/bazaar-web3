@@ -109,8 +109,10 @@ it.each([
   expect(within(document.querySelector('section')!).getByRole('link', { name: 'register' }))
     .toHaveAttribute('href', href)
   fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: 'login' }))
-  expect(within(screen.getByRole('dialog')).getByRole('link', { name: 'register' }))
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).getByRole('link', { name: 'register' }))
     .toHaveAttribute('href', href)
+  await within(dialog).findByText('googleUnavailable')
 })
 
 it.each([
@@ -120,18 +122,21 @@ it.each([
     '/login?returnTo=%2Forders%3Fpage%3D2'],
   ['/zh-CN/register?returnTo=https%3A%2F%2Fevil.example',
     '/login?returnTo=%2Fme']
-])('registration sign-in link retains only a safe return target from %s', (url, href) => {
+])('registration sign-in link retains only a safe return target from %s', async (url, href) => {
   window.history.replaceState({}, '', url)
   render(<RegisterPage />)
   expect(screen.getByRole('link', { name: 'login' })).toHaveAttribute('href', href)
+  await screen.findByText('googleUnavailable')
 })
 
-it('keeps the current URL through the nav dialog registration link', () => {
+it('keeps the current URL through the nav dialog registration link', async () => {
   window.history.replaceState({}, '', '/zh-CN/products?sort=price#results')
   render(<TopNav />)
   fireEvent.click(screen.getByRole('button', { name: 'login' }))
-  expect(within(screen.getByRole('dialog')).getByRole('link', { name: 'register' }))
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).getByRole('link', { name: 'register' }))
     .toHaveAttribute('href', '/register?returnTo=%2Fproducts%3Fsort%3Dprice%23results')
+  await within(dialog).findByText('googleUnavailable')
 })
 
 it('returns to the protected action after email-code registration', async () => {

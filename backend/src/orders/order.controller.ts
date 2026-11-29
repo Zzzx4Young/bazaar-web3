@@ -15,8 +15,13 @@ import {
 } from '@nestjs/common'
 import { type AuthRequest } from '../auth/auth.guard.js'
 import { DomainError } from '../common/domain-error.js'
-import { paginationPolicy } from '../common/pagination-policy.js'
-import { idInput, objectInput, positiveInteger, textInput } from '../common/input.js'
+import {
+  idInput,
+  objectInput,
+  paginationInput,
+  positiveInteger,
+  textInput
+} from '../common/input.js'
 import { DatabaseService } from '../database/database.service.js'
 import { transact } from '../database/transaction.js'
 import { lockListing } from '../listings/listing-lock.js'
@@ -33,13 +38,6 @@ const actions = new Map<string, OrderAction>([
   ['refund', 'refund'],
   ['restore', 'restore']
 ])
-
-function queryInteger(value: unknown, fallback: number, max: number) {
-  if (value === undefined) return fallback
-  if (typeof value !== 'string' || !/^[1-9][0-9]*$/.test(value))
-    throw new DomainError('INVALID_INPUT')
-  return positiveInteger(Number(value), max)
-}
 
 function createOrderInput(body: unknown) {
   const input = objectInput(body, ['listingId', 'version', 'shipping'], ['listingId', 'version'])
@@ -82,10 +80,7 @@ export class OrderController {
 
   private page(query: Record<string, unknown>) {
     const input = objectInput(query, ['page', 'limit'], [])
-    return {
-      page: queryInteger(input.page, paginationPolicy.firstPage, paginationPolicy.maxPage),
-      limit: queryInteger(input.limit, paginationPolicy.defaultLimit, paginationPolicy.maxLimit)
-    }
+    return paginationInput(input)
   }
 
   @Post('orders')
@@ -144,8 +139,7 @@ export class OrderController {
   @HttpCode(200)
   async list(@Req() request: AuthRequest, @Query() query: Record<string, unknown>) {
     const input = objectInput(query, ['role', 'status', 'page', 'limit'], [])
-    const page = queryInteger(input.page, paginationPolicy.firstPage, paginationPolicy.maxPage)
-    const limit = queryInteger(input.limit, paginationPolicy.defaultLimit, paginationPolicy.maxLimit)
+    const { page, limit } = paginationInput(input)
     if (input.role !== undefined && input.role !== 'buyer' && input.role !== 'seller')
       throw new DomainError('INVALID_INPUT')
     if (
@@ -282,6 +276,129 @@ export class OrderController {
       } })
       return { status: 'recorded' }
     })
+  }
+
+  @Post('orders/:id/history')
+  @HttpCode(200)
+  async history(
+    @Req() request: AuthRequest,
+    @Param('id') id: string,
+    @Query() query: Record<string, unknown>
+  ) {
+    const order = await this.participantOrder(idInput(id), request.auth.account.id)
+    const { page, limit } = this.page(query)
+    const skip = (page - 1) * limit
+    const take = limit + 1
+    const [deliveries, issues, refunds, settlements, events] = await Promise.all([
+      this.client.deliveryRecord.findMany({
+        where: { orderId: order.id },
+        orderBy: [{ sequence: 'asc' }],
+        skip,
+        take
+      }),
+      this.client.issueRecord.findMany({
+        where: { orderId: order.id },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip,
+        take
+      }),
+      this.client.refundRequest.findMany({
+        where: { orderId: order.id },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip,
+        take
+      }),
+      this.client.settlementRecord.findMany({
+        where: { orderId: order.id },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip,
+        take
+      }),
+      this.client.orderEvent.findMany({
+        where: { orderId: order.id },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip,
+        take
+      })
+    ])
+    return {
+      deliveries: {
+        items: deliveries.slice(0, limit).map((row) => ({
+          id: row.id,
+          sequence: row.sequence,
+          orderId: row.orderId,
+          sellerId: row.sellerId,
+          carrier: row.carrier,
+          accessCode: row.accessCode,
+          kind: row.kind,
+          reference: row.reference,
+          createdAt: row.createdAt
+        })),
+        page,
+        limit,
+        hasMore: deliveries.length > limit
+      },
+      issues: {
+        items: issues.slice(0, limit).map((row) => ({
+          id: row.id,
+          sourceStatus: row.sourceStatus,
+          orderId: row.orderId,
+          buyerId: row.buyerId,
+          description: row.description,
+          status: row.status,
+          createdAt: row.createdAt,
+          resolvedAt: row.resolvedAt
+        })),
+        page,
+        limit,
+        hasMore: issues.length > limit
+      },
+      refunds: {
+        items: refunds.slice(0, limit).map((row) => ({
+          id: row.id,
+          issueId: row.issueId,
+          orderId: row.orderId,
+          approvedBy: row.approvedBy,
+          resolvedBy: row.resolvedBy,
+          requestedBy: row.requestedBy,
+          status: row.status,
+          returnOutcome: row.returnOutcome,
+          createdAt: row.createdAt,
+          approvedAt: row.approvedAt
+        })),
+        page,
+        limit,
+        hasMore: refunds.length > limit
+      },
+      settlements: {
+        items: settlements.slice(0, limit).map((row) => ({
+          id: row.id,
+          mode: row.mode,
+          orderId: row.orderId,
+          operation: row.operation,
+          price: { amount: row.amount.toFixed(), currency: row.currency },
+          createdAt: row.createdAt
+        })),
+        page,
+        limit,
+        hasMore: settlements.length > limit
+      },
+      events: {
+        items: events.slice(0, limit).map((row) => ({
+          id: row.id,
+          actorId: row.actorId,
+          orderId: row.orderId,
+          operation: row.operation,
+          note: row.note,
+          fromState: row.fromState,
+          toState: row.toState,
+          createdAt: row.createdAt
+        })),
+        page,
+        limit,
+        hasMore: events.length > limit
+      }
+    }
   }
 
   @Post('orders/:id/deliveries')
