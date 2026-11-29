@@ -54,7 +54,8 @@ export class RequestTelemetry {
     const state = this.states.get(request)
     if (state) {
       state.errorCode = code
-      if (code === 'INTERNAL_ERROR') state.failure = safeFailure(error)
+      if (code === 'INTERNAL_ERROR' || code === 'DATABASE_UNAVAILABLE')
+        state.failure = safeFailure(error)
     }
   }
 

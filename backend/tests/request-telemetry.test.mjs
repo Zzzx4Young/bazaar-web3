@@ -193,3 +193,19 @@ for (const [trustProxy, remoteAddress] of [[false, '127.0.0.1'], [['127.0.0.1/32
     } finally { await app.close() }
   })
 }
+
+test('S04 availability classification preserves bounded transaction diagnostics without leaking private data', async () => {
+  const { transact } = await import('../dist/database/transaction.js')
+  const error = Object.assign(new Error('PRIVATE_SQL_COOKIE_SIGNATURE'), { code: 'P2028', meta: { code: '57014', query: 'PRIVATE_SQL_COOKIE_SIGNATURE' } })
+  await assert.rejects(transact({ $transaction: async work => work({ $queryRaw: async () => [] }) }, async () => { throw error }), e => e === error)
+  const telemetry = new RequestTelemetry(), response = reply(), logs = []
+  const request = { headers: {}, method: 'POST', routeOptions: { url: '/api/orders' } }
+  telemetry.start(request, response)
+  response.statusCode = 503
+  telemetry.setError(request, 'DATABASE_UNAVAILABLE', error)
+  telemetry.finish(request, response, entry => logs.push(entry))
+  assert.equal(logs[0].errorCode, 'DATABASE_UNAVAILABLE')
+  assert.deepEqual(logs[0].failure?.codes, ['P2028', '57014'])
+  assert.deepEqual(logs[0].failure?.transaction, { phase: 'work', attempt: 1 })
+  assert.equal(JSON.stringify(logs).includes('PRIVATE_SQL_COOKIE_SIGNATURE'), false)
+})
