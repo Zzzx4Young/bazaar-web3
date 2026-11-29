@@ -38,16 +38,17 @@ export function useCurrencies() {
           )
         )
           throw new Error('INVALID_CURRENCY_CATALOG')
-        if (!cancelled) setCurrencies(options)
+        if (!cancelled) {
+          setCurrencies(options)
+          setLoading(false)
+        }
       })
       .catch((cause) => {
         if (!cancelled) {
           setCurrencies([])
           setError(apiErrorCopy(cause, locale))
+          setLoading(false)
         }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
       })
     return () => {
       cancelled = true

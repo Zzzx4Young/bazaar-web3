@@ -168,6 +168,11 @@ test('I4 HTTP: participant privacy, query pagination and command replay', async 
     assert.equal(stagedDelivery.statusCode, 200, stagedDelivery.body)
     assert.equal((await post(`/orders/${id}`, accounts.buyer)).json().status, 'pending_acceptance')
     assert.equal((await post(`/orders/${id}/deliveries`, accounts.buyer)).json().items.length, 2)
+    const historyBundle = await post(`/orders/${id}/history`, accounts.buyer)
+    assert.equal(historyBundle.statusCode, 200, historyBundle.body)
+    assert.equal(historyBundle.json().deliveries.items.length, 2)
+    assert.ok(historyBundle.json().settlements.items.length >= 1)
+    assert.ok(historyBundle.json().events.items.length >= 2)
     assert.equal(
       (await act('buyer', id, 'issue', { description: 'Fixture issue' })).statusCode,
       200

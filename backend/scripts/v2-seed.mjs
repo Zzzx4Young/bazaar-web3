@@ -51,7 +51,7 @@ export function assertLoopbackDatabaseUrl(value) {
   const url = new URL(value)
   if (url.protocol !== 'postgresql:' && url.protocol !== 'postgres:')
     throw new Error('V2 seed requires a PostgreSQL loopback database')
-  if (!['127.0.0.1', 'localhost', '::1'].includes(url.hostname))
+  if (!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(url.hostname))
     throw new Error('V2 seed requires a loopback database target')
   return url
 }

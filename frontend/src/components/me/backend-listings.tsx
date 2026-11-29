@@ -25,9 +25,14 @@ export function BackendListings() {
   const tCommitment = useTranslations('commitmentUi')
   const accountId = useAuthStore((state) => state.view?.account.id)
   const [page, setPage] = useStoredPage(`bazaar:listings:${accountId ?? 'guest'}`)
+  const [statusFilter, setStatusFilter] = useState<'published' | 'withdrawn' | 'all'>('published')
   const resource = useApiResource<ListingPage>(
     '/me/listings',
-    { page: String(page), limit: String(paginationPolicy.defaultLimit), publicationStatus: 'published' },
+    {
+      page: String(page),
+      limit: String(paginationPolicy.defaultLimit),
+      ...(statusFilter === 'all' ? {} : { publicationStatus: statusFilter })
+    },
     true
   )
   const [editing, setEditing] = useState<string | null>(null)
@@ -77,7 +82,15 @@ export function BackendListings() {
       })
       setEditing(null)
       setPhotos([])
-      toast.success(t(publicationStatus === 'withdrawn' ? 'withdrawn' : 'updated'))
+      toast.success(
+        t(
+          publicationStatus === 'withdrawn'
+            ? 'withdrawn'
+            : publicationStatus === 'published'
+              ? 'republished'
+              : 'updated'
+        )
+      )
       resource.reload()
     } catch (failure) {
       const message = failure instanceof BackendError ? apiErrorCopy(failure, locale)
@@ -89,13 +102,43 @@ export function BackendListings() {
     }
   }
   const items = resource.data?.items ?? []
-  if (!items.length && page === 1) return <p className="text-sm text-muted-foreground">{t('empty')}</p>
+  const emptyKey =
+    statusFilter === 'withdrawn'
+      ? 'emptyWithdrawn'
+      : statusFilter === 'all'
+        ? 'emptyAll'
+        : 'empty'
   return (
     <div className="space-y-3">
+      <div className="flex flex-wrap gap-2" role="group">
+        {(['published', 'withdrawn', 'all'] as const).map((status) => (
+          <Button
+            key={status}
+            type="button"
+            size="sm"
+            variant={statusFilter === status ? 'default' : 'outline'}
+            onClick={() => {
+              setStatusFilter(status)
+              setPage(1)
+            }}
+          >
+            {t(
+              status === 'published'
+                ? 'filterPublished'
+                : status === 'withdrawn'
+                  ? 'filterWithdrawn'
+                  : 'filterAll'
+            )}
+          </Button>
+        ))}
+      </div>
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {t('updateError', { error })}
         </p>
+      )}
+      {!items.length && page === 1 && (
+        <p className="text-sm text-muted-foreground">{t(emptyKey)}</p>
       )}
       {items.map((listing) => (
         <article key={listing.id} className="rounded-lg border p-4">
@@ -202,17 +245,37 @@ export function BackendListings() {
                     {t('locked')}
                   </span>
                 )}
-                <Button variant="outline" disabled={saving} onClick={() => void save(listing, 'withdrawn')}>
-                  {t('withdraw')}
-                </Button>
+                {listing.publicationStatus === 'withdrawn' ? (
+                  <Button
+                    variant="outline"
+                    disabled={saving || listing.reviewStatus !== 'clear'}
+                    onClick={() => void save(listing, 'published')}
+                  >
+                    {t('republish')}
+                  </Button>
+                ) : (
+                  <Button
+                    variant="outline"
+                    disabled={saving}
+                    onClick={() => void save(listing, 'withdrawn')}
+                  >
+                    {t('withdraw')}
+                  </Button>
+                )}
               </div>
             </>
           )}
         </article>
       ))}
-      <RecordPagination page={page} limit={resource.data?.limit ?? 20}
-        total={resource.data?.total ?? 0} hasMore={resource.data?.hasMore ?? false}
-        onPageChange={setPage} />
+      {(items.length > 0 || page > 1) && (
+        <RecordPagination
+          page={page}
+          limit={resource.data?.limit ?? 20}
+          total={resource.data?.total ?? 0}
+          hasMore={resource.data?.hasMore ?? false}
+          onPageChange={setPage}
+        />
+      )}
     </div>
   )
 }

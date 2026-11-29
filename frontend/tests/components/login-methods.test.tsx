@@ -60,6 +60,7 @@ it('returns to password login when the header dialog is opened again', async () 
   const dialog = screen.getByRole('dialog')
   expect(within(dialog).getByLabelText('password')).toBeVisible()
   expect(within(dialog).queryByLabelText('emailAddress')).not.toBeInTheDocument()
+  expect(await within(dialog).findByRole('button', { name: 'googleSignIn' })).toBeVisible()
 })
 
 it('translates both login method choices', () => {

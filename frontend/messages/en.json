@@ -278,9 +278,15 @@
     "invalidImages": "Choose up to 8 JPEG, PNG, or WebP images, each no larger than 5 MiB.",
     "signInAgain": "Sign in again before uploading images.",
     "withdrawn": "Listing withdrawn",
+    "republished": "Listing republished",
     "updated": "Listing updated",
     "updateError": "Update failed: {error}",
+    "filterPublished": "Published",
+    "filterWithdrawn": "Withdrawn",
+    "filterAll": "All",
     "empty": "You have no published listings.",
+    "emptyWithdrawn": "You have no withdrawn listings.",
+    "emptyAll": "You have no listings yet.",
     "title": "Listing title",
     "price": "Listing price",
     "description": "Listing description",
@@ -295,7 +301,8 @@
     "repeatable": "Repeatable sale",
     "edit": "Edit",
     "locked": "A one-off listing with an order cannot be edited.",
-    "withdraw": "Withdraw"
+    "withdraw": "Withdraw",
+    "republish": "Republish"
   },
   "profileHeader": {
     "alphaAccount": "Alpha account",

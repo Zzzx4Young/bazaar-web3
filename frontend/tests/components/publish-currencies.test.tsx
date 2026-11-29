@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { PublishForm } from '@/components/publish/publish-form'
 import { useAuthStore } from '@/stores/use-auth-store'
 
@@ -19,29 +19,29 @@ vi.mock('next-intl', async () => {
 })
 
 afterEach(() => {
+  cleanup()
   vi.unstubAllGlobals()
   useAuthStore.setState({ status: 'anonymous', view: null, error: null })
 })
 
+function jsonResponse(body: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: new Headers({ 'content-type': 'application/json' }),
+    json: async () => body,
+    text: async () => JSON.stringify(body)
+  }
+}
+
 it('selects the first currency returned by the backend when the default is unavailable', async () => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () => new Response(JSON.stringify([{ code: 'BRL', scale: 2 }]), { status: 200 }))
-  )
+  vi.stubGlobal('fetch', vi.fn(async () => jsonResponse([{ code: 'BRL', scale: 2 }], 200)))
   render(<PublishForm />)
   await waitFor(() => expect(screen.getAllByRole('combobox')[1]).toHaveTextContent('BRL'))
 })
 
 it('prevents publishing while the currency catalog is unavailable', async () => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(
-      async () =>
-        new Response(JSON.stringify({ code: 'UNAVAILABLE' }), {
-          status: 503
-        })
-    )
-  )
+  vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ code: 'UNAVAILABLE' }, 503)))
   render(<PublishForm />)
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('币种加载失败'))
   expect(screen.getByRole('button', { name: '立即发布' })).toBeDisabled()
@@ -62,7 +62,7 @@ it('rejects excess decimal places using the server-provided currency scale', asy
     vi.fn(async (url: string) => {
       requests.push(url)
       if (url !== '/api/currencies') throw new Error(`Unexpected request: ${url}`)
-      return new Response(JSON.stringify([{ code: 'JPY', scale: 0 }]), { status: 200 })
+      return jsonResponse([{ code: 'JPY', scale: 0 }], 200)
     })
   )
 

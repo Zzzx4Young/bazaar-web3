@@ -22,7 +22,12 @@ import { useVisiblePolling } from '@/hooks/use-visible-polling'
 import { orderRefreshIntervalMs } from '@/lib/refresh-policy'
 import { apiErrorCopy } from '@/lib/api-error-copy'
 import { hasIllustrativeImages } from '@/lib/listing-illustration'
-import { orderActions, type OrderDetail, type SimulatedBalance } from '@/lib/order-api'
+import {
+  isTerminalOrderStatus,
+  orderActions,
+  type OrderDetail,
+  type SimulatedBalance
+} from '@/lib/order-api'
 import {
   transactionActionLabel,
   transactionConsequence,
@@ -58,7 +63,11 @@ export default function OrderDetailPage() {
   const [returnOutcome, setReturnOutcome] = useState<'not_sent' | 'returned' | 'not_required'>(
     'returned'
   )
-  useVisiblePolling(resource.poll, !!auth.view, orderRefreshIntervalMs)
+  useVisiblePolling(
+    resource.poll,
+    !!auth.view && !isTerminalOrderStatus(resource.data?.status),
+    orderRefreshIntervalMs
+  )
   useEffect(() => {
     const status = resource.data?.status
     if (!status) return

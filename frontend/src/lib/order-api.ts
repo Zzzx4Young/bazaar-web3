@@ -24,6 +24,25 @@ export type OrderStatus =
   | 'cancelled'
   | 'expired'
   | 'refunded'
+
+const TERMINAL_ORDER_STATUSES = new Set<OrderStatus>([
+  'completed',
+  'cancelled',
+  'expired',
+  'refunded'
+])
+
+export function isTerminalOrderStatus(status: OrderStatus | undefined): boolean {
+  return status !== undefined && TERMINAL_ORDER_STATUSES.has(status)
+}
+
+export interface OrderHistoryBundle {
+  deliveries: Page<Delivery>
+  issues: Page<Issue>
+  refunds: Page<Refund>
+  settlements: Page<Settlement>
+  events: Page<OrderEvent>
+}
 export interface OrderSummary {
   id: string
   listingId: string
