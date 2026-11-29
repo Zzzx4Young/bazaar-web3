@@ -132,7 +132,7 @@ export async function createApp(
       new PostgresWalletSecurityLedger(ledgerDatabase!.client, config.web3.securityLedgerId))
     : undefined
   const privateLedgerDatabase =
-    config.privateLifecycle && !dependencies.privateLedger
+    config.web3 && config.privateLifecycle && !dependencies.privateLedger
       ? new DatabaseService(config.privateLifecycle.url, { ...config.databasePool, max: 2 })
       : null
   if (privateLedgerDatabase && config.privateLifecycle) {
@@ -142,7 +142,7 @@ export async function createApp(
       throw new Error('Private lifecycle ledger must not share the business database')
   }
   const privateLedger =
-    dependencies.privateLedger ??
+    (config.web3 ? dependencies.privateLedger : undefined) ??
     (privateLedgerDatabase && config.privateLifecycle
       ? new PrivateLifecycleLedger(
           privateLedgerDatabase.client,
@@ -248,8 +248,8 @@ export async function createApp(
     database.client,
     dependencies.mediaStore ?? (config.mediaStore ? new GarageObjectStore(config.mediaStore) : null)
   )
-  const privateFileConfig = config.privateFiles
-  const privateFiles = dependencies.privateFiles
+  const privateFileConfig = config.web3 ? config.privateFiles : null
+  const privateFiles = config.web3 && dependencies.privateFiles
     ? new PrivateFileService(
         database.client,
         dependencies.privateFiles.store,
@@ -265,7 +265,7 @@ export async function createApp(
         )
       : null
   const fileStore =
-    dependencies.privateFiles?.store ??
+    (config.web3 ? dependencies.privateFiles?.store : undefined) ??
     (privateFileConfig ? new GaragePrivateObjectStore(privateFileConfig.store) : null)
   const fileOrigin = privateFileConfig?.uploadOrigin
   const downloads =

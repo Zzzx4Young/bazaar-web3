@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { sandbox, fixture } from './helpers/database.mjs'
+import { isolatedLedger } from './helpers/wallet-ledger.mjs'
 import { createApp } from '../dist/app.js'
 import { readConfig } from '../dist/config.js'
 import { hashPassword } from '../dist/auth/password.js'
@@ -23,6 +24,7 @@ test(
   { skip: !enabled },
   async () => {
     const db = await sandbox(),
+      security = await isolatedLedger(),
       f = await fixture(db, 'digital'),
       root = await mkdtemp(join(tmpdir(), 'bazaar-private-garage-flow-'))
     let app, gateway
@@ -64,7 +66,10 @@ test(
         },
         scratchRoot: root + '/scratch'
       }
-      app = await createApp(config, false)
+      config.web3 = { chainId: 11155111, tokenDecimals: 6, token: '0x' + '1'.repeat(40),
+        escrow: '0x' + '2'.repeat(40), rpcPrimary: 'https://one.invalid', rpcSecondary: 'https://two.invalid',
+        securityLedgerUrl: security.url.toString(), securityLedgerId: security.id }
+      app = await createApp(config, false, { walletLedger: security.ledger, walletEoaCheck: async () => {} })
       const password = 'Virtual-T05-garage-seller-only'
       await db.client.accountCredential.create({
         data: { accountId: f.seller, passwordHash: await hashPassword(password) }
@@ -211,6 +216,7 @@ test(
         gateway.closeAllConnections()
         await new Promise((done) => gateway.close(done))
       }
+      await security.close()
       await db.close()
       await rm(root, { recursive: true, force: true })
     }
