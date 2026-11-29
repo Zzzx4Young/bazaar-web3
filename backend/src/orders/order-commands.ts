@@ -59,7 +59,6 @@ export class OrderCommands {
     const testnet = input.settlementMode === 'testnet_escrow'
     if (testnet) {
       if (!this.testnet || checkoutId) throw new DomainError('WALLET_UNAVAILABLE')
-      await this.testnet.lockOrderAccounts(tx, actorId, input.listingId)
     }
     const listing = await lockListing(tx, input.listingId)
     if (listing.type === 'digital' && input.shipping) throw new DomainError('INVALID_INPUT')
@@ -158,6 +157,10 @@ export class OrderCommands {
       this.client,
       async (tx, attempt) => {
         await requireActiveAccount(tx, actorId)
+        // IdempotencyRecord's FK also locks Account: take chain/account locks
+        // before that INSERT, not only before the explicit Listing row lock.
+        if (input.settlementMode === 'testnet_escrow' && this.testnet)
+          await this.testnet.lockOrderAccounts(tx, actorId, input.listingId)
         return idempotent(
           tx,
           actorId,

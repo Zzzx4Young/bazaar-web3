@@ -146,10 +146,12 @@ export class PaymentIntentService {
   private async lockOrder(tx: Transaction, auth: Authenticated, orderId: string) {
     const hint = await tx.order.findUnique({ where: { id: orderId } })
     if (!hint || hint.buyerId !== auth.account.id) throw new DomainError('NOT_FOUND')
+    // Chain -> Account -> Session -> Listing -> Order, shared with file/worker paths.
+    await assertChainGate(tx, this.config)
     await tx.$queryRaw`SELECT "id" FROM "Account" WHERE "id" = ${auth.account.id}::uuid FOR UPDATE`
+    await this.session(tx, auth)
     await tx.$queryRaw`SELECT "id" FROM "Listing" WHERE "id" = ${hint.listingId}::uuid FOR UPDATE`
     await tx.$queryRaw`SELECT "id" FROM "Order" WHERE "id" = ${orderId}::uuid FOR UPDATE`
-    await this.session(tx, auth)
     const order = await tx.order.findUniqueOrThrow({ where: { id: orderId } })
     if (order.settlementMode !== 'testnet_escrow') throw new DomainError('STATE_CONFLICT')
     return order
@@ -356,11 +358,18 @@ export class PaymentIntentService {
       if (!signature) {
         if (loaded.r.permit.signerKeyId !== this.signer.keyId)
           throw new DomainError('WALLET_UNAVAILABLE')
+        // Signing can involve remote I/O. Keep its result private until all mutable
+        // authority is rechecked under locks and the signature row commits.
+        await transact(this.client, tx => assertChainGate(tx, this.config, true))
+        const signed = await this.signer.sign(loaded.r.permit)
         await transact(this.client, async (tx) => {
           await this.lockOrder(tx, auth, loaded.r.orderId)
           await this.record(tx, id)
           await assertChainGate(tx, this.config, true)
-          const signed = await this.signer.sign(loaded.r.permit)
+          const state = await tx.paymentIntentState.findUniqueOrThrow({ where: { intentId: id } })
+          const stock = await tx.testnetStock.findUniqueOrThrow({ where: { listingId: loaded.r.listingId } })
+          if (state.status !== 'issued' || stock.activeOrderId !== loaded.r.orderId)
+            throw new DomainError('STATE_CONFLICT')
           await tx.paymentSignature.upsert({
             where: { intentId: id },
             create: { intentId: id, signature: signed },

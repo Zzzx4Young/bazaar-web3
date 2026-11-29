@@ -954,3 +954,39 @@ test('T07 review: independent accepted invalidity prevents a restored index from
     await t.close()
   }
 })
+
+for (const revoke of [false, true]) {
+  test(`S04b signing runs outside chain/session locks and rechecks authorization before persistence (revoke=${revoke})`, async () => {
+    const t = await setup()
+    try {
+      const a = await t.create()
+      await t.db.client.paymentSignature.delete({ where: { intentId: a.intentId } })
+      t.config.chainDeployment = {
+        deploymentBlock: '0', escrowCodeHash: '0x' + '1'.repeat(64),
+        tokenCodeHash: '0x' + '2'.repeat(64), administrator: '0x' + '3'.repeat(40),
+        arbitrator: '0x' + '4'.repeat(40)
+      }
+      const { chainScope, deploymentDigest, lockChain } = await import('../dist/web3/escrow-projector.js')
+      const { transact } = await import('../dist/database/transaction.js')
+      await t.db.client.scanCheckpoint.create({ data: {
+        scope: chainScope(t.config), configHash: deploymentDigest(t.config, t.config.chainDeployment),
+        deploymentBlock: 0n, height: 0n, hash: '0x' + 'a'.repeat(64), status: 'active', globals: { paused: false }
+      } })
+      const sign = t.signer.sign.bind(t.signer)
+      t.signer.sign = async permit => {
+        await transact(t.db.client, async tx => {
+          await lockChain(tx, chainScope(t.config))
+          if (revoke) await tx.session.update({ where: { tokenHash: t.user.tokenHash }, data: { revokedAt: new Date() } })
+        }, { maxAttempts: 1, lockTimeoutMs: 100 })
+        return sign(permit)
+      }
+      if (revoke) {
+        await assert.rejects(t.service.read(t.user, a.intentId), /UNAUTHENTICATED/)
+        assert.equal(await t.db.client.paymentSignature.count(), 0)
+      } else {
+        assert.equal((await t.service.read(t.user, a.intentId)).signature, a.signature)
+        assert.equal(await t.db.client.paymentSignature.count(), 1)
+      }
+    } finally { await t.close() }
+  })
+}
