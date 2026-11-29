@@ -1,3 +1,5 @@
+import { lockPrivateFiles, assertReferencesComplete } from './lifecycle-references.js'
+import { chainScope, lockChain } from '../web3/escrow-projector.js'
 import { assertPublicationOpening } from '../auth/publication-runtime.js'
 import type { PrivateLifecycleLedger } from './deletion-ledger.js'
 import { assertFileRecovery, requireFileActor } from './authorization.js'
@@ -46,6 +48,7 @@ export class DownloadService {
     afterProbe?: FileGuard
   ) {
     await assertFileRecovery(tx, this.config)
+    await assertReferencesComplete(tx, this.privateLedger, orderId)
     const version = await tx.privateFileVersion.findUnique({ where: { id: versionId } })
     if (!version || version.orderId !== orderId || version.purpose !== purpose)
       throw new DomainError('FILE_UNAVAILABLE')
@@ -106,6 +109,7 @@ export class DownloadService {
   async readDelivery(orderId: string, accountId: string, guard?: FileGuard) {
     return transact(this.client, async (tx) => {
       const c = await deliveryContext(tx, this.config, orderId)
+      await assertReferencesComplete(tx, this.privateLedger, orderId)
       await guard?.(tx)
       await requireFileActor(tx, accountId)
       if (![c.order.buyerId, c.order.sellerId].includes(accountId))
@@ -195,6 +199,7 @@ export class DownloadService {
   ) {
     return transact(this.client, async (tx) => {
       const c = await deliveryContext(tx, this.config, orderId)
+      await assertReferencesComplete(tx, this.privateLedger, orderId)
       await guard?.(tx)
       await requireFileActor(tx, accountId)
       if (c.order.buyerId !== accountId) throw new DomainError('FORBIDDEN')
@@ -265,51 +270,56 @@ export class DownloadService {
   // a later refund until then; no new grant, sliding expiry or ambient cookies.
   async readCapability(id: string, token: string) {
     await assertPublicationOpening(this.config.publication)
-    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new DomainError('FORBIDDEN')
-    const row = await this.client.downloadGrant.findUnique({ where: { id } })
-    const recovery = await this.client.privateRecoveryState.findUnique({
-      where: { singleton: true }
-    })
-    if (
-      recovery &&
-      (recovery.status !== 'active' ||
-        (row?.basis as { recoveryEpoch?: string } | undefined)?.recoveryEpoch !==
-          recovery.downloadEpoch)
-    )
-      throw new DomainError('FORBIDDEN')
-    if (row && (await this.privateLedger?.find('claim', row.versionId)))
-      throw new DomainError('FILE_UNAVAILABLE')
-    const hash = createHash('sha256').update(token).digest()
-    if (
-      !row ||
-      this.now().getTime() >= row.expiresAt.getTime() ||
-      !timingSafeEqual(hash, Buffer.from(row.tokenHash, 'hex')) ||
-      this.token(row.id, row.versionId, row.expiresAt) !== token
-    )
-      throw new DomainError('FORBIDDEN')
-    const version = await this.client.privateFileVersion.findUnique({
-      where: { id: row.versionId }
-    })
-    if (!version || version.orderId !== row.orderId || version.purpose !== row.purpose)
-      throw new DomainError('FILE_UNAVAILABLE')
-    if (await this.client.privateFileDisposition.findUnique({ where: { versionId: version.id } }))
-      throw new DomainError('FILE_UNAVAILABLE')
-    const upload = await this.client.privateUpload.findUnique({ where: { id: version.uploadId } })
-    if (upload?.status !== 'ready') throw new DomainError('FILE_UNAVAILABLE')
-    const body = await this.store.read(version.objectKey, AbortSignal.timeout(30000))
-    await this.client.fileAccessAudit.create({
-      data: {
-        orderId: row.orderId,
-        actorId: row.actorId,
-        action: 'capability_read',
-        details: { grantId: id, versionId: version.id }
+    return transact(this.client, async (tx) => {
+      await lockChain(tx, chainScope(this.config))
+      await lockPrivateFiles(tx)
+      if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new DomainError('FORBIDDEN')
+      const row = await tx.downloadGrant.findUnique({ where: { id } })
+      const recovery = await tx.privateRecoveryState.findUnique({
+        where: { singleton: true }
+      })
+      if (
+        recovery &&
+        (recovery.status !== 'active' ||
+          (row?.basis as { recoveryEpoch?: string } | undefined)?.recoveryEpoch !==
+            recovery.downloadEpoch)
+      )
+        throw new DomainError('FORBIDDEN')
+      if (row && (await this.privateLedger?.find('claim', row.versionId)))
+        throw new DomainError('FILE_UNAVAILABLE')
+      const hash = createHash('sha256').update(token).digest()
+      if (
+        !row ||
+        this.now().getTime() >= row.expiresAt.getTime() ||
+        !timingSafeEqual(hash, Buffer.from(row.tokenHash, 'hex')) ||
+        this.token(row.id, row.versionId, row.expiresAt) !== token
+      )
+        throw new DomainError('FORBIDDEN')
+      await assertReferencesComplete(tx, this.privateLedger, row.orderId)
+      const version = await tx.privateFileVersion.findUnique({
+        where: { id: row.versionId }
+      })
+      if (!version || version.orderId !== row.orderId || version.purpose !== row.purpose)
+        throw new DomainError('FILE_UNAVAILABLE')
+      if (await tx.privateFileDisposition.findUnique({ where: { versionId: version.id } }))
+        throw new DomainError('FILE_UNAVAILABLE')
+      const upload = await tx.privateUpload.findUnique({ where: { id: version.uploadId } })
+      if (upload?.status !== 'ready') throw new DomainError('FILE_UNAVAILABLE')
+      const body = await this.store.read(version.objectKey, AbortSignal.timeout(30000))
+      await tx.fileAccessAudit.create({
+        data: {
+          orderId: row.orderId,
+          actorId: row.actorId,
+          action: 'capability_read',
+          details: { grantId: id, versionId: version.id }
+        }
+      })
+      return {
+        body,
+        filename: version.filename,
+        contentType: version.contentType,
+        byteSize: version.byteSize
       }
     })
-    return {
-      body,
-      filename: version.filename,
-      contentType: version.contentType,
-      byteSize: version.byteSize
-    }
   }
 }

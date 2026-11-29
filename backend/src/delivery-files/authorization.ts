@@ -1,3 +1,4 @@
+import { lockPrivateFiles } from './lifecycle-references.js'
 import { assertPublicationOpening } from '../auth/publication-runtime.js'
 import { recoverTypedDataAddress } from 'viem'
 import { deliveryTypedData } from './delivery-signing.js'
@@ -86,6 +87,7 @@ async function projectedContext(
   recoveryRunId?: string
 ) {
   await lockChain(tx, chainScope(config))
+  await lockPrivateFiles(tx)
   const order = await tx.order.findUnique({ where: { id: orderId } })
   if (!order || order.settlementMode !== 'testnet_escrow') throw new DomainError('NOT_FOUND')
   const cursor = await tx.scanCheckpoint.findUnique({ where: { scope: chainScope(config) } })
@@ -225,6 +227,7 @@ export async function requireFileActor(tx: Transaction, accountId: string) {
 export async function assertFileRecovery(tx: Transaction, config: Web3Config) {
   await assertPublicationOpening(config.publication)
   await lockChain(tx, chainScope(config))
+  await lockPrivateFiles(tx)
   const recovery = await tx.privateRecoveryState.findUnique({ where: { singleton: true } })
   if (recovery && recovery.status !== 'active') throw new DomainError('FILE_UNAVAILABLE')
   const cursor = await tx.scanCheckpoint.findUnique({ where: { scope: chainScope(config) } })

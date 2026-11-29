@@ -1,5 +1,5 @@
+import { assertReferenceWritable, reconcileOrderReferences } from './lifecycle-references.js'
 import type { PrivateLifecycleLedger } from './deletion-ledger.js'
-import { digest } from './authorization.js'
 import { requireFileActor } from './authorization.js'
 import type { FileGuard } from './authorization.js'
 import { randomUUID, randomBytes } from 'node:crypto'
@@ -153,13 +153,8 @@ export class DeliveryPermitService {
       where: { mappingId: mapping.id }
     })
     if (saved) {
-      await this.privateLedger?.append('delivery', mapping.id, {
-        mappingId: mapping.id,
-        orderId,
-        versionId,
-        permitHash: digest(p),
-        signatureHash: digest(saved.signature)
-      })
+      await reconcileOrderReferences(this.client, this.config, this.privateLedger, orderId)
+
       return { permit: p, signature: saved.signature }
     }
     const version = await this.client.privateFileVersion.findUniqueOrThrow({
@@ -182,7 +177,7 @@ export class DeliveryPermitService {
       ).toLowerCase() !== this.signer.address
     )
       throw new DomainError('FILE_UNAVAILABLE')
-    return transact(this.client, async (tx) => {
+    const result = await transact(this.client, async (tx) => {
       const c = await deliveryContext(tx, this.config, orderId)
       await guard?.(tx)
       await requireFileActor(tx, actorId)
@@ -193,6 +188,7 @@ export class DeliveryPermitService {
       )
         throw new DomainError('STATE_CONFLICT')
       await checkedVersion(tx, orderId, versionId, actorId, 'delivery')
+      await assertReferenceWritable(tx, this.privateLedger, orderId)
       const s = await tx.deliverySignature.upsert({
         where: { mappingId: mapping.id },
         create: { mappingId: mapping.id, signature, signerAddress: this.signer.address },
@@ -209,14 +205,10 @@ export class DeliveryPermitService {
           }
         }
       })
-      await this.privateLedger?.append('delivery', mapping.id, {
-        mappingId: mapping.id,
-        orderId,
-        versionId,
-        permitHash: digest(p),
-        signatureHash: digest(s.signature)
-      })
+
       return { permit: p, signature: s.signature }
     })
+    await reconcileOrderReferences(this.client, this.config, this.privateLedger, orderId)
+    return result
   }
 }

@@ -97,6 +97,9 @@ test('T10/A26: evidence takes latest 180-day closure; reopened or missing review
       }
     })
     await t.p.ledger.append('review', row.id, { ...row, createdAt: row.createdAt.toISOString() })
+    const { reconcileOrderReferences } =
+      await import('../dist/delivery-files/lifecycle-references.js')
+    await reconcileOrderReferences(t.db.client, t.config, t.p.ledger, t.orderId)
     t.clock('2026-07-30T23:59:59.999Z')
     await assert.rejects(s.claimDeletion(v.id), /STATE_CONFLICT/)
     t.clock('2026-07-31')

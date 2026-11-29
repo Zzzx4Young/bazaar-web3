@@ -9,8 +9,8 @@ import { isolatedPrivateLedger } from './private-ledger.mjs'
 import { LocalPrivateObjectStore } from '../../dist/delivery-files/object-store.js'
 import { chainScope, deploymentDigest } from '../../dist/web3/escrow-projector.js'
 const h = (n) => '0x' + n.toString(16).padStart(64, '0')
-export async function retentionFixture() {
-  const t = await testnetFixture(),
+export async function retentionFixture(stateOverrides = {}, securityOptions = {}) {
+  const t = await testnetFixture({}, securityOptions),
     p = await isolatedPrivateLedger(),
     root = await mkdtemp(join(tmpdir(), 'bazaar-retention-'))
   try {
@@ -102,14 +102,15 @@ export async function retentionFixture() {
       deliveryVersion: h(15),
       manifestCommitment: h(16),
       generation: '0',
-      termsHash: h(12)
+      termsHash: h(12),
+      ...stateOverrides
     }
     await t.db.client.escrowProjection.create({
       data: {
         scope,
         chainOrderId: terms.orderId,
         businessOrderId: orderId,
-        state: 'Released',
+        state: state.state,
         stockId: terms.stockId,
         amountAtoms: terms.amountAtoms,
         data: state,
@@ -123,7 +124,7 @@ export async function retentionFixture() {
       scope,
       orderId,
       chainOrderId: terms.orderId,
-      state: 'Released',
+      state: state.state,
       height: '10',
       blockHash: h(13)
     })

@@ -37,14 +37,20 @@ async function openingFixture() {
     t.config,
     {}
   )
-  r.validate = async () => ({
-    database: t.db.url.pathname,
-    missing: [],
-    height: '10',
-    hash: '0x' + (13).toString(16).padStart(64, '0'),
-    watermark: ((await t.p.ledger.records()).at(-1)?.sequence ?? 0n).toString(),
-    checkedAt: new Date().toISOString()
-  })
+  r.validate = async () => {
+    await t.db.client.privateRecoveryState.update({
+      where: { singleton: true },
+      data: { status: 'verified' }
+    })
+    return {
+      database: t.db.url.pathname,
+      missing: [],
+      height: '10',
+      hash: '0x' + (13).toString(16).padStart(64, '0'),
+      watermark: ((await t.p.ledger.records()).at(-1)?.sequence ?? 0n).toString(),
+      checkedAt: new Date().toISOString()
+    }
+  }
   return { ...t, r, runId, backupId }
 }
 test('T10 review P1: a deletion appended after validation fences opening instead of publishing a stale clone', async () => {

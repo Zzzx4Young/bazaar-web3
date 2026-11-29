@@ -1,5 +1,11 @@
+import {
+  lockPrivateFiles,
+  referenceIssues,
+  assertReferencesComplete,
+  reconcilePrivateReferences
+} from './lifecycle-references.js'
 import { assertPublicationOpening } from '../auth/publication-runtime.js'
-import { RetentionService } from './retention.service.js'
+import { RetentionService, confirmedDeletion } from './retention.service.js'
 import { randomUUID, createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -75,6 +81,13 @@ export class PrivateRecoveryService {
       restore.stdout.resume()
       await restore.done
       await rm(dump)
+      const restoredGate = await target.privateRecoveryState.findUnique({
+        where: { singleton: true }
+      })
+      const controlledRecovery =
+        this.config.controlledRecovery === true ||
+        (restoredGate?.checks as { controlledRecovery?: boolean } | undefined)
+          ?.controlledRecovery === true
       await target.privateRecoveryState.upsert({
         where: { singleton: true },
         create: {
@@ -83,14 +96,14 @@ export class PrivateRecoveryService {
           backupId: id,
           downloadEpoch: randomUUID(),
           status: 'isolated',
-          checks: { database: url.pathname }
+          checks: { database: url.pathname, controlledRecovery }
         },
         update: {
           runId,
           backupId: id,
           downloadEpoch: randomUUID(),
           status: 'isolated',
-          checks: { database: url.pathname }
+          checks: { database: url.pathname, controlledRecovery }
         }
       })
       await target.scanCheckpoint.updateMany({ data: { status: 'recovering' } })
@@ -281,9 +294,25 @@ export class PrivateRecoveryService {
         createdAt: now.toISOString(),
         missing
       })
-      await target.privateRecoveryState.update({
-        where: { singleton: true },
-        data: { checks: { missing, database: url.pathname } }
+      await target.$transaction(async (tx) => {
+        await lockChain(tx, chainScope(this.config))
+        await lockPrivateFiles(tx)
+        const current = await tx.privateRecoveryState.findUniqueOrThrow({
+          where: { singleton: true }
+        })
+        if (current.runId !== runId) throw new Error('Recovery run changed')
+        await tx.privateRecoveryState.update({
+          where: { singleton: true },
+          data: {
+            checks: {
+              missing,
+              database: url.pathname,
+              controlledRecovery:
+                controlledRecovery ||
+                (current.checks as { controlledRecovery?: boolean }).controlledRecovery === true
+            }
+          }
+        })
       })
       return { runId, manifest, missing }
     } finally {
@@ -313,6 +342,27 @@ export class PrivateRecoveryService {
     )
     return indexer.runOnce()
   }
+  async reconcileReferences(target: PrismaClient) {
+    await this.backup.ledger.verify()
+    const gate = await target.privateRecoveryState.findUniqueOrThrow({ where: { singleton: true } })
+    if (!['isolated', 'verified'].includes(gate.status))
+      throw new Error('Isolated recovery required')
+    // A missing independent fact is never excused by a scanner. Only a tail of
+    // existing committed business facts may be completed.
+    await target.$transaction(
+      async (tx) => {
+        await lockChain(tx, chainScope(this.config))
+        await lockPrivateFiles(tx)
+        const issues = await referenceIssues(tx, this.backup.ledger)
+        if (issues.some((i) => !i.startsWith('pending private reference:')))
+          throw new Error('Independent references conflict')
+      },
+      { timeout: 60000 }
+    )
+    const result = await reconcilePrivateReferences(target, this.config, this.backup.ledger)
+    if (result.conflicts.length) throw new Error('Private references incomplete')
+    return result
+  }
   async reconcileRetention(target: PrismaClient, store: PrivateObjectStore) {
     const gate = await target.privateRecoveryState.findUniqueOrThrow({ where: { singleton: true } })
     if (gate.status === 'active') return
@@ -338,16 +388,51 @@ export class PrivateRecoveryService {
       () => new Date(),
       gate.runId
     )
+    const recordConfirmation = async (versionId: string) => {
+      await target.$transaction(async (tx) => {
+        await lockChain(tx, chainScope(this.config))
+        await lockPrivateFiles(tx)
+        const current = await tx.privateRecoveryState.findUniqueOrThrow({
+          where: { singleton: true }
+        })
+        if (current.runId !== gate.runId || current.status === 'active')
+          throw new Error('Recovery run changed')
+        const checks = current.checks as { confirmedCopies?: string[]; confirmationRunId?: string }
+        const confirmedCopies = [
+          ...new Set([
+            ...(checks.confirmationRunId === gate.runId ? (checks.confirmedCopies ?? []) : []),
+            versionId
+          ])
+        ]
+        await tx.privateRecoveryState.update({
+          where: { singleton: true },
+          data: {
+            checks: {
+              ...(current.checks as object),
+              confirmedCopies,
+              confirmationRunId: gate.runId
+            }
+          }
+        })
+      })
+    }
     for (const v of await target.privateFileVersion.findMany()) {
       if (
         (await target.privateFileDisposition.findUnique({ where: { versionId: v.id } }))?.state ===
         'deleted'
-      )
+      ) {
+        const disposition = await target.privateFileDisposition.findUniqueOrThrow({
+          where: { versionId: v.id }
+        })
+        await retention.confirmDeletion(disposition.claimId)
+        await recordConfirmation(v.id)
         continue
+      }
       const eligible = await retention.eligibility(v.id)
       if (eligible.eligible) {
         const c = await retention.claimDeletion(v.id)
         await retention.confirmDeletion(c.id)
+        await recordConfirmation(v.id)
       }
     }
   }
@@ -368,7 +453,41 @@ export class PrivateRecoveryService {
     )
       throw new Error('Current common finalized checkpoint required')
     const gate = await target.privateRecoveryState.findUniqueOrThrow({ where: { singleton: true } })
-    missing.push(...((gate.checks as { missing?: string[] }).missing ?? []))
+    const prior = gate.checks as {
+      missing?: string[]
+      restoreMissing?: string[]
+      confirmedCopies?: string[]
+      confirmationRunId?: string
+    }
+    for (const issue of prior.restoreMissing ?? prior.missing ?? []) {
+      const match = /^unconfirmed deletion:([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/.exec(
+        issue
+      )
+      const confirmed =
+        match &&
+        prior.confirmationRunId === gate.runId &&
+        prior.confirmedCopies?.includes(match[1]) &&
+        (await confirmedDeletion(target, this.backup.ledger, match[1]))
+      if (!confirmed) missing.push(issue)
+    }
+    await target.$transaction(
+      async (tx) => {
+        await lockChain(tx, scope)
+        await lockPrivateFiles(tx)
+        missing.push(...(await referenceIssues(tx, this.backup.ledger)))
+      },
+      { timeout: 60000 }
+    )
+    // Validate every independent tombstone, including versions absent from the
+    // backup manifest, against current-run copy confirmation and business state.
+    for (const claim of await this.backup.ledger.records('claim')) {
+      if (
+        prior.confirmationRunId !== gate.runId ||
+        !prior.confirmedCopies?.includes(claim.key) ||
+        !(await confirmedDeletion(target, this.backup.ledger, claim.key))
+      )
+        missing.push('unconfirmed deletion:' + claim.key)
+    }
     const journal = new PostgresPaymentJournal(
       this.walletWitness.client,
       this.walletWitness.ledgerId
@@ -581,6 +700,11 @@ export class PrivateRecoveryService {
       missing.push('private lifecycle changed during validation')
     const checked = {
       watermark,
+      restoreMissing: (prior.restoreMissing ?? prior.missing ?? []).filter((issue) =>
+        missing.includes(issue)
+      ),
+      confirmedCopies: prior.confirmedCopies ?? [],
+      confirmationRunId: prior.confirmationRunId ?? '',
       controlledRecovery:
         this.config.controlledRecovery === true ||
         (gate.checks as { controlledRecovery?: boolean }).controlledRecovery === true,
@@ -590,9 +714,28 @@ export class PrivateRecoveryService {
       hash: h.hash,
       checkedAt: new Date().toISOString()
     }
-    await target.privateRecoveryState.update({
-      where: { singleton: true },
-      data: { status: missing.length ? 'isolated' : 'verified', checks: checked }
+    await target.$transaction(async (tx) => {
+      await lockChain(tx, scope)
+      await lockPrivateFiles(tx)
+      const current = await tx.privateRecoveryState.findUniqueOrThrow({
+        where: { singleton: true }
+      })
+      if (current.runId !== gate.runId || current.status === 'active')
+        throw new Error('Recovery run changed')
+      const latestChecks = current.checks as {
+        confirmationRunId?: string
+        confirmedCopies?: string[]
+      }
+      if (latestChecks.confirmationRunId === gate.runId) {
+        checked.confirmationRunId = gate.runId
+        checked.confirmedCopies = latestChecks.confirmedCopies ?? []
+      }
+      checked.controlledRecovery ||=
+        (current.checks as { controlledRecovery?: boolean }).controlledRecovery === true
+      await tx.privateRecoveryState.update({
+        where: { singleton: true },
+        data: { status: missing.length ? 'isolated' : 'verified', checks: checked }
+      })
     })
     return checked
   }
@@ -602,6 +745,14 @@ export class PrivateRecoveryService {
       where: { singleton: true }
     })
     if (before.status === 'active') {
+      await target.$transaction(
+        async (tx) => {
+          await lockChain(tx, chainScope(this.config))
+          await lockPrivateFiles(tx)
+          await assertReferencesComplete(tx, this.backup.ledger)
+        },
+        { timeout: 60000 }
+      )
       await this.walletWitness.verify()
       const old = await this.backup.ledger.find('restore', before.runId + ':open')
       if (!old) throw new Error('Opening operation evidence missing')
@@ -617,6 +768,13 @@ export class PrivateRecoveryService {
     await target.$transaction(
       async (tx) => {
         await lockChain(tx, chainScope(this.config))
+        await lockPrivateFiles(tx)
+        await assertReferencesComplete(tx, this.backup.ledger)
+        const currentGate = await tx.privateRecoveryState.findUniqueOrThrow({
+          where: { singleton: true }
+        })
+        if (currentGate.runId !== gate.runId || currentGate.status !== 'verified')
+          throw new Error('Recovery run changed')
         const cursor = await tx.scanCheckpoint.findUniqueOrThrow({
           where: { scope: chainScope(this.config) }
         })

@@ -49,6 +49,11 @@ export class PrivateLifecycleLedger {
   }
   async records(kind?: string) {
     return this.witness.run(async (tx) => {
+      const [meta] = await tx.$queryRaw<
+        { ledgerId: string; maintenance: boolean; writable: boolean }[]
+      >`SELECT *, NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off' AS writable FROM "PrivateLedgerMeta" WHERE "singleton"=true`
+      if (meta?.ledgerId !== this.id || meta.maintenance || !meta.writable)
+        throw new DomainError('FILE_UNAVAILABLE')
       const rows: PrivateLedgerRecord[] = []
       let sequence = 0n
       for (;;) {

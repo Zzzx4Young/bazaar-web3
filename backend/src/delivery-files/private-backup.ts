@@ -1,3 +1,4 @@
+import { assertReferencesComplete } from './lifecycle-references.js'
 import { randomUUID, createHash } from 'node:crypto'
 import { mkdir, mkdtemp, rm, readFile, lstat, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -126,6 +127,7 @@ export class PrivateBackupService {
           const gate = await tx.privateRecoveryState.findUnique({ where: { singleton: true } })
           if (pending || (gate && gate.status !== 'active'))
             throw new Error('Incomplete private lifecycle blocks backup')
+          await assertReferencesComplete(tx, this.ledger)
           const dump = pgChild(
             'pg_dump',
             [

@@ -1,3 +1,4 @@
+import { assertReferenceWritable, reconcileOrderReferences } from './lifecycle-references.js'
 import type { PrivateLifecycleLedger } from './deletion-ledger.js'
 import { requireFileActor } from './authorization.js'
 import type { FileGuard } from './authorization.js'
@@ -219,7 +220,7 @@ export class SupplementPublicationService {
       if (!v) throw new DomainError('STATE_CONFLICT')
       await verifyObject(this.store, v)
     }
-    return transact(this.client, async (tx) => {
+    const result = await transact(this.client, async (tx) => {
       const c = await deliveryContext(tx, this.config, orderId)
       await guard?.(tx)
       await requireFileActor(tx, actorId)
@@ -240,12 +241,7 @@ export class SupplementPublicationService {
       const old = await tx.supplementPublication.findUnique({ where: { authorizationId } })
       if (old) {
         if (old.signature !== signature) throw new DomainError('IDEMPOTENCY_CONFLICT')
-        await this.privateLedger?.append('publication', authorizationId, {
-          orderId,
-          versionId,
-          mappingId: mapping.id,
-          signatureHash: digest(signature)
-        })
+
         return result
       }
       await exactFirst(tx, c)
@@ -259,6 +255,7 @@ export class SupplementPublicationService {
         throw new DomainError('FILE_UNAVAILABLE')
       // Byte verification precedes the short transaction; immutable tuple and
       // ready status are rechecked under the same lock as final refund projection.
+      await assertReferenceWritable(tx, this.privateLedger, orderId)
       await tx.supplementPublication.create({
         data: {
           authorizationId,
@@ -284,13 +281,10 @@ export class SupplementPublicationService {
           details: { authorizationId, versionId }
         }
       })
-      await this.privateLedger?.append('publication', authorizationId, {
-        orderId,
-        versionId,
-        mappingId: mapping.id,
-        signatureHash: digest(signature)
-      })
+
       return result
     })
+    await reconcileOrderReferences(this.client, this.config, this.privateLedger, orderId)
+    return result
   }
 }
