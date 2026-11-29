@@ -75,7 +75,7 @@ export default function AdminDisputeDetailPage() {
       <div className="rounded-xl border bg-secondary/60 p-4 text-sm">
         {item.refundRequested ? t('refundRequested') : t('noPendingRefundRequest')}
       </div>
-      {item.status === 'issue' && item.refundRequested && item.counteroffer && (
+      {item.status === 'issue' && item.refundRequested && (
         <div className="space-y-3">
           {item.type === 'physical' && (
             <Select
@@ -115,7 +115,7 @@ export default function AdminDisputeDetailPage() {
           </p>
         </div>
       )}
-      {!(item.status === 'issue' && item.refundRequested && item.counteroffer) && (
+      {!(item.status === 'issue' && item.refundRequested) && (
         <p className="text-sm text-muted-foreground">{t('noAction')}</p>
       )}
       {command.error && <p role="alert">{t('actionError', { error: command.error })}</p>}

@@ -7,6 +7,7 @@ import {
   Headers,
   HttpCode,
   Inject,
+  Optional,
   Param,
   Post,
   Query,
@@ -62,8 +63,11 @@ export class OrderController {
   private readonly commands: OrderCommands
   private readonly client: DatabaseService['client']
 
-  constructor(@Inject(DatabaseService) database: DatabaseService) {
-    this.commands = new OrderCommands(database.client)
+  constructor(
+    @Inject(DatabaseService) database: DatabaseService,
+    @Optional() @Inject(OrderCommands) commands?: OrderCommands
+  ) {
+    this.commands = commands ?? new OrderCommands(database.client)
     this.client = database.client
   }
 

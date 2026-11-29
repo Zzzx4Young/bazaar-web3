@@ -31,6 +31,12 @@ describe('formatPrice', () => {
   it('respects maximumFractionDigits for fiat', () => {
     expect(formatPrice(100.456, 'CNY')).toMatch(/¥100\.46/)
   })
+
+  it('formats USD with symbol and unknown/other currencies with spacing', () => {
+    expect(formatPrice('120', 'USD', 'en')).toBe('$120')
+    expect(formatPrice('50', 'CAD', 'en')).toBe('50 CAD')
+    expect(formatPrice('10', 'USDC', 'en')).toBe('10 USDC')
+  })
 })
 
 describe('formatDate', () => {
@@ -58,5 +64,11 @@ describe('formatDate', () => {
     const old = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString()
     const result = formatDate(old)
     expect(result).toMatch(/\d{4}\/\d{1,2}\/\d{1,2}/)
+  })
+
+  it('formats relative dates in English when locale is en', () => {
+    expect(formatDate(new Date().toISOString(), 'en')).toBe('Today')
+    expect(formatDate(new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(), 'en')).toBe('Yesterday')
+    expect(formatDate(new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(), 'en')).toBe('3 days ago')
   })
 })

@@ -339,7 +339,7 @@ export class OrderCommands {
                 await settle('payment')
                 break
               case 'deliver': {
-                requireStatus('pending_delivery', 'issue')
+                requireStatus('pending_delivery', 'pending_acceptance', 'issue')
                 if (!input.reference) throw new DomainError('DELIVERY_REQUIRED')
                 const sequence = (await tx.deliveryRecord.count({ where: { orderId } })) + 1
                 await tx.deliveryRecord.create({
@@ -497,8 +497,7 @@ export class OrderCommands {
         if (order.transactionPausedAt || order.status !== 'issue')
           throw new DomainError('STATE_CONFLICT')
         const request = await tx.refundRequest.findFirst({ where: { orderId, status: 'pending' } })
-        const offer = await tx.orderEvent.findFirst({ where: { orderId, operation: 'counteroffer' } })
-        if (!request || !offer) throw new DomainError('REFUND_REQUIRED')
+        if (!request) throw new DomainError('REFUND_REQUIRED')
         const snapshot = await tx.orderSnapshot.findUniqueOrThrow({ where: { orderId } })
         if (!snapshot.priceAmount.isZero() &&
           !(await tx.settlementRecord.findUnique({
@@ -667,5 +666,124 @@ export class OrderCommands {
       scanned: candidates.length,
       nextCursor: candidates.at(-1)?.id ?? null
     }
+  }
+
+  async resolveReviewAffectedOrder(
+    actorId: string,
+    key: string,
+    listingId: string,
+    orderId: string,
+    input: { reason: string; returnOutcome?: string },
+    options: TransactionOptions = {}
+  ): Promise<{ status: 'cancelled' | 'refunded' }> {
+    const openStatuses = ['pending_payment', 'pending_delivery', 'pending_acceptance', 'issue']
+    return transact(this.client, async (tx) => {
+      await requireActiveAccount(tx, actorId, 'admin')
+      const resolvedId = await idempotent(
+        tx,
+        actorId,
+        'review_resolve_order',
+        key,
+        { listingId, orderId, reason: input.reason, returnOutcome: input.returnOutcome ?? null },
+        async () => {
+          const listing = await lockListing(tx, listingId)
+          if (listing.reviewStatus !== 'rejected') throw new DomainError('STATE_CONFLICT')
+          await tx.$queryRaw`SELECT "id" FROM "Order" WHERE "id" = ${orderId}::uuid FOR UPDATE`
+          const order = await tx.order.findUnique({ where: { id: orderId }, include: { snapshot: true } })
+          if (!order || order.listingId !== listingId) throw new DomainError('NOT_FOUND')
+          if (!order.transactionPausedAt || !openStatuses.includes(order.status) || !order.snapshot)
+            throw new DomainError('STATE_CONFLICT')
+          const refund = order.status !== 'pending_payment'
+          const next = refund ? 'refunded' : 'cancelled'
+          if (refund) {
+            if (!order.snapshot.priceAmount.isZero()) {
+              const payment = await tx.settlementRecord.findUnique({
+                where: { orderId_operation: { orderId, operation: 'payment' } }
+              })
+              if (!payment) throw new DomainError('REFUND_REQUIRED')
+            }
+            if (
+              listing.type === 'physical' &&
+              !['not_sent', 'returned', 'not_required'].includes(String(input.returnOutcome))
+            )
+              throw new DomainError('RETURN_REQUIRED')
+            if (!order.snapshot.priceAmount.isZero()) {
+              await tx.settlementRecord.create({
+                data: {
+                  orderId,
+                  operation: 'refund',
+                  amount: order.snapshot.priceAmount,
+                  currency: order.snapshot.currency
+                }
+              })
+            }
+            await tx.refundRequest.updateMany({
+              where: { orderId, status: 'pending' },
+              data: { status: 'closed' }
+            })
+            await tx.issueRecord.updateMany({
+              where: { orderId, status: 'open' },
+              data: { status: 'resolved', resolvedAt: new Date() }
+            })
+          }
+          if (listing.type === 'physical') {
+            await tx.inventoryReservation.update({
+              where: { orderId },
+              data: { state: next, closedAt: new Date() }
+            })
+            await tx.physicalInventory.update({
+              where: { listingId },
+              data: {
+                availability: refund ? 'refund_hold' : 'available',
+                activeOrderId: refund ? orderId : null,
+                version: { increment: 1 }
+              }
+            })
+          } else {
+            const inventory = await tx.digitalInventory.findUnique({ where: { listingId } })
+            if (inventory) {
+              await tx.digitalInventory.update({
+                where: { listingId },
+                data: {
+                  availability: refund ? 'refund_hold' : 'available',
+                  activeOrderId: refund ? orderId : null,
+                  version: { increment: 1 }
+                }
+              })
+            }
+          }
+          await tx.order.update({
+            where: { id: orderId },
+            data: {
+              status: next,
+              transactionPausedAt: null,
+              pauseReviewId: null,
+              version: { increment: 1 }
+            }
+          })
+          await tx.orderEvent.create({
+            data: {
+              orderId,
+              actorId,
+              operation: `review_${next}`,
+              fromState: order.status,
+              toState: next,
+              requestId: key,
+              note:
+                refund && listing.type === 'physical'
+                  ? `${input.reason} (return: ${String(input.returnOutcome)})`
+                  : input.reason
+            }
+          })
+          return orderId
+        },
+        true
+      )
+      const finalOrder = await tx.order.findUniqueOrThrow({
+        where: { id: resolvedId },
+        select: { status: true }
+      })
+      return { status: finalOrder.status as 'cancelled' | 'refunded' }
+    }, options)
   }
 }

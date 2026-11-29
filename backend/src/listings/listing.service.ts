@@ -39,7 +39,9 @@ export class ListingService {
       seller: listing.listingSeller,
       type: listing.type,
       saleMode: listing.saleMode,
-      canEdit: listing.saleMode !== 'one_off' || listing._count.orderListingRows === 0,
+      canEdit:
+        listing.reviewStatus === 'clear' &&
+        (listing.saleMode !== 'one_off' || listing._count.orderListingRows === 0),
       title: listing.title,
       description: listing.description,
       category: listing.category,
@@ -416,9 +418,9 @@ export class ListingService {
           'id', l.id,
           'seller', jsonb_build_object('id', a.id, 'displayName', a."displayName"),
           'type', l.type, 'saleMode', l."saleMode",
-          'canEdit', l."saleMode" <> 'one_off' OR NOT EXISTS (
+          'canEdit', l."reviewStatus" = 'clear' AND (l."saleMode" <> 'one_off' OR NOT EXISTS (
             SELECT 1 FROM "Order" o WHERE o."listingId" = l.id
-          ),
+          )),
           'title', l.title, 'description', l.description,
           'category', l.category,
           'price', jsonb_build_object('amount', l."priceAmount"::text, 'currency', l.currency),

@@ -82,3 +82,23 @@ test('free order reaches admin refund without zero-amount settlement rows', asyn
   await db.market.act(f.seller, randomUUID(), f.id, 'restore', { inHandAndResellable: true })
   assert.equal((await db.client.physicalInventory.findUniqueOrThrow({ where: { listingId: f.listing.id } })).availability, 'available')
 })
+
+test('admin can resolve a pending refund request even if seller never submits a counteroffer', async () => {
+  const f = await disputedOrder()
+  const commands = new OrderCommands(db.client)
+  await commands.resolveDispute(f.admin, randomUUID(), f.id, {
+    outcome: 'refund',
+    returnOutcome: 'not_required'
+  })
+  const order = await db.client.order.findUniqueOrThrow({ where: { id: f.id } })
+  assert.equal(order.status, 'refunded')
+  assert.equal(
+    (await db.client.refundRequest.findFirstOrThrow({ where: { orderId: f.id } })).resolvedBy,
+    f.admin
+  )
+  assert.deepEqual(
+    (await db.client.settlementRecord.findMany({ where: { orderId: f.id }, orderBy: { operation: 'asc' } }))
+      .map((row) => row.operation),
+    ['payment', 'refund']
+  )
+})

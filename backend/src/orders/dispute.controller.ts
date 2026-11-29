@@ -1,4 +1,4 @@
-import { Body, Controller, Headers, HttpCode, Inject, Param, Post, Query, Req } from '@nestjs/common'
+import { Body, Controller, Headers, HttpCode, Inject, Optional, Param, Post, Query, Req } from '@nestjs/common'
 import { type AuthRequest } from '../auth/auth.guard.js'
 import { DomainError } from '../common/domain-error.js'
 import { paginationPolicy } from '../common/pagination-policy.js'
@@ -12,8 +12,11 @@ export class DisputeController {
   private readonly commands: OrderCommands
   private readonly client: DatabaseService['client']
 
-  constructor(@Inject(DatabaseService) database: DatabaseService) {
-    this.commands = new OrderCommands(database.client)
+  constructor(
+    @Inject(DatabaseService) database: DatabaseService,
+    @Optional() @Inject(OrderCommands) commands?: OrderCommands
+  ) {
+    this.commands = commands ?? new OrderCommands(database.client)
     this.client = database.client
   }
 
