@@ -31,11 +31,12 @@ export async function authenticatedPost<T>(
       }
     })
   } catch (error) {
-    if (
+    const sessionExpired =
       error instanceof BackendError &&
-      (error.status === 401 || error.status === 403) &&
-      useAuthStore.getState().view?.csrfToken === view.csrfToken
-    ) {
+      (error.status === 401 ||
+        (error.status === 403 &&
+          (error.code === 'CSRF_REJECTED' || error.code === 'ORIGIN_REJECTED')))
+    if (sessionExpired && useAuthStore.getState().view?.csrfToken === view.csrfToken) {
       useAuthStore.getState().invalidate(view.csrfToken)
       redirectToLogin()
     }

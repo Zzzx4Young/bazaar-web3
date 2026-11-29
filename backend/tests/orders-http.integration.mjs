@@ -161,6 +161,13 @@ test('I4 HTTP: participant privacy, query pagination and command replay', async 
       trackingNumber: 'private-tracking'
     })
     assert.equal(delivered.statusCode, 200, delivered.body)
+    const stagedDelivery = await act('seller', id, 'deliver', {
+      carrier: 'Fixture carrier',
+      trackingNumber: 'private-tracking-part-2'
+    })
+    assert.equal(stagedDelivery.statusCode, 200, stagedDelivery.body)
+    assert.equal((await post(`/orders/${id}`, accounts.buyer)).json().status, 'pending_acceptance')
+    assert.equal((await post(`/orders/${id}/deliveries`, accounts.buyer)).json().items.length, 2)
     assert.equal(
       (await act('buyer', id, 'issue', { description: 'Fixture issue' })).statusCode,
       200

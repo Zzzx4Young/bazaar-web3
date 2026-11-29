@@ -72,3 +72,25 @@ it('forwards cancellation for private reads without redirecting on a canceled co
   expect(useAuthStore.getState().view?.account.id).toBe('buyer-1')
   expect(replace).not.toHaveBeenCalled()
 })
+
+it('preserves the active session on a business 403 FORBIDDEN response', async () => {
+  const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {})
+  vi.mocked(backendRequest).mockRejectedValueOnce(new BackendError('FORBIDDEN', 403))
+  await expect(authenticatedPost('/orders', {})).rejects.toMatchObject({
+    code: 'FORBIDDEN',
+    status: 403
+  })
+  expect(useAuthStore.getState().view?.account.id).toBe('buyer-1')
+  expect(replace).not.toHaveBeenCalled()
+})
+
+it('invalidates and redirects the session on a 403 CSRF_REJECTED response', async () => {
+  const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {})
+  vi.mocked(backendRequest).mockRejectedValueOnce(new BackendError('CSRF_REJECTED', 403))
+  await expect(authenticatedPost('/orders', {})).rejects.toMatchObject({
+    code: 'CSRF_REJECTED',
+    status: 403
+  })
+  expect(useAuthStore.getState().view).toBeNull()
+  expect(replace).toHaveBeenCalledOnce()
+})

@@ -1,10 +1,12 @@
 'use client'
 
 import { useState } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { apiErrorCopy } from '@/lib/api-error-copy'
 import { authenticatedPost } from '@/lib/authenticated-api'
+import { transactionLabel } from '@/lib/transaction-copy'
 import { useApiResource } from '@/hooks/use-api-resource'
 import { useAuthStore } from '@/stores/use-auth-store'
 
@@ -26,18 +28,24 @@ export function ListingReviewQueue() {
 }
 
 function AdminListingReviewQueue() {
+  const locale = useLocale()
   const t = useTranslations('commitmentUi')
   const resource = useApiResource<ReviewEntry[]>('/listings/review-queue', {}, true)
   const [reason, setReason] = useState('')
   const [returnOutcome, setReturnOutcome] = useState('not_sent')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const run = async (path: string, body: unknown) => {
+  const run = async (path: string, body: unknown, idempotent = false) => {
     setError('')
     setBusy(true)
-    try { await authenticatedPost(path, body); resource.reload() }
-    catch { setError(t('reviewError')) }
-    finally { setBusy(false) }
+    try {
+      await authenticatedPost(path, body, idempotent ? crypto.randomUUID() : undefined)
+      resource.reload()
+    } catch (cause) {
+      setError(apiErrorCopy(cause, locale))
+    } finally {
+      setBusy(false)
+    }
   }
   return <section className="space-y-3 rounded-xl border p-5">
     <h2 className="text-lg font-semibold">{t('reviewQueue')}</h2>
@@ -73,7 +81,7 @@ function AdminListingReviewQueue() {
       </div>}
       {entry.reviewStatus === 'rejected' && entry.orders.map((order) =>
         <div key={order.id} className="space-y-2 rounded border p-2 text-sm">
-          <p>{order.id} · {order.status}</p>
+          <p>{order.id} · {transactionLabel(order.status, locale)}</p>
           {entry.type === 'physical' && order.status !== 'pending_payment' && <select className="rounded border bg-background p-2"
             aria-label={t('returnOutcome')} value={returnOutcome}
             onChange={(event) => setReturnOutcome(event.target.value)}>
@@ -84,7 +92,7 @@ function AdminListingReviewQueue() {
           <Button type="button" variant="outline" disabled={busy || !reason.trim()}
             onClick={() => void run(`/listings/${entry.id}/review-orders/${order.id}/resolve`,
               { reason, ...(order.status === 'pending_payment' || entry.type !== 'physical'
-                ? {} : { returnOutcome }) })}>
+                ? {} : { returnOutcome }) }, true)}>
             {order.status === 'pending_payment' ? t('manualCancel') : t('manualRefund')}
           </Button>
         </div>)}

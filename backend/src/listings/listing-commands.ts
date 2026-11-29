@@ -35,8 +35,11 @@ export class ListingCommands {
         await options.checkpoint?.('locked', tx, attempt)
         if (listing.sellerId !== actorId) throw new DomainError('FORBIDDEN')
         if (listing.version !== version) throw new DomainError('LISTING_CONFLICT')
+        const editsContent = Object.keys(patch).some((key) => key !== 'publicationStatus')
+        if (listing.reviewStatus !== 'clear' && (editsContent || patch.publicationStatus === 'published'))
+          throw new DomainError('LISTING_CONFLICT')
         if (listing.saleMode === 'one_off' &&
-          Object.keys(patch).some((key) => key !== 'publicationStatus') &&
+          editsContent &&
           (await tx.order.count({ where: { listingId } })) > 0)
           throw new DomainError('LISTING_CONFLICT')
         if (patch.commitment && listing.type === 'physical' && !patch.mediaIds &&

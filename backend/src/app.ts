@@ -16,8 +16,10 @@ import { AuthGuard } from './auth/auth.guard.js'
 import { ApiErrorFilter } from './common/api-error.filter.js'
 import { ListingController } from './listings/listing.controller.js'
 import { ListingReviewController } from './listings/listing-review.controller.js'
+import { ListingReviewService } from './listings/listing-review.service.js'
 import { ListingService } from './listings/listing.service.js'
 import { RatesService, type RateLoader } from './pricing/rates.service.js'
+import { OrderCommands } from './orders/order-commands.js'
 import { OrderController } from './orders/order.controller.js'
 import { DisputeController } from './orders/dispute.controller.js'
 import { BalanceController } from './orders/balance.controller.js'
@@ -50,6 +52,8 @@ export async function createApp(
     dependencies.googleClient ?? (config.googleOAuth ? new GoogleOidcClient(config.googleOAuth) : null))
   const rates = new RatesService(database.client, dependencies.loadRates)
   const listings = new ListingService(database.client, rates, config.listingCommitmentPolicy)
+  const orders = new OrderCommands(database.client)
+  const listingReview = new ListingReviewService(database.client, orders)
   const media = new MediaService(
     database.client,
     dependencies.mediaStore ?? (config.mediaStore ? new GarageObjectStore(config.mediaStore) : null)
@@ -116,6 +120,8 @@ export async function createApp(
         { provide: EmailAuthService, useValue: emailAuth },
         { provide: GoogleAuthService, useValue: googleAuth },
         { provide: ListingService, useValue: listings },
+        { provide: ListingReviewService, useValue: listingReview },
+        { provide: OrderCommands, useValue: orders },
         { provide: MediaService, useValue: media }
       ]
     },
