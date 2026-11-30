@@ -151,7 +151,7 @@ test('review does not invent a test price for an unpriced listing', async () => 
   const db = await sandbox()
   try {
     for (const type of ['physical', 'digital']) {
-      const f = await fixture(db, type), review = new ListingReviewController(db.database)
+      const f = await fixture(db, type), review = new ListingReviewController(new ListingReviewService(db.client, new OrderCommands(db.client)))
       await review.report(actor(f.other), f.listing.id, { kind, reason })
       await review.pause(actor(f.other, 'admin'), f.listing.id, { kind, reason })
       await review.review(actor(f.other, 'admin'), f.listing.id, { outcome: 'resume', reason })
