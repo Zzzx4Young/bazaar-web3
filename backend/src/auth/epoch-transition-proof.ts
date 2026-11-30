@@ -18,6 +18,7 @@ export const epochTransitionContext = 'bazaar-wallet-epoch-transition-v1\n'
 export const epochTransitionKind = 'signed-epoch-transition-v1'
 export const epochGrantBytes = 4_000_000
 export const epochChainBytes = 8_000_000
+export const epochConsumptionProofBytes = 256_000
 const hash = (b: string | Buffer) => createHash('sha256').update(b).digest('hex')
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 const hex = /^[0-9a-f]{64}$/
@@ -261,6 +262,8 @@ export function verifyEpochConsumption(e: EpochTransitionEvent, publicKey: Buffe
     fail()
   const g = e.authorization.payload,
     proof = e.consumption
+  if (Buffer.byteLength(stable(proof)) > epochConsumptionProofBytes)
+    throw new Error('EPOCH_CONSUMPTION_PROOF_BUDGET')
   keys(proof, ['document', 'entry', 'checkpointHash', 'documentBytes'])
   keys(proof.document, ['payload', 'signature'])
   const c = proof.document.payload
@@ -343,6 +346,53 @@ export function verifyEpochConsumption(e: EpochTransitionEvent, publicKey: Buffe
     admitted >= expires
   )
     fail()
+}
+
+async function assertTransitionBudget(tx: Transaction, payload: unknown, proofReservation = 0) {
+  // PostgreSQL's JSON text includes more whitespace than stable() and therefore
+  // conservatively bounds the guard's {payload,row,...} representation too.
+  const [existing] = await tx.$queryRaw<{ n: bigint; bytes: bigint }[]>`
+    SELECT count(*)::bigint AS n,coalesce(sum(octet_length(jsonb_build_object(
+      'operationId',"operationId",'phase',"phase",'payload',"payload",'row',to_jsonb(t)::text
+    )::text)),0)::bigint AS bytes
+    FROM "WalletLedgerEvent" t WHERE "payload"->>'kind'=${epochTransitionKind}`
+  const [candidate] = await tx.$queryRaw<{ bytes: bigint }[]>`
+    WITH t AS (SELECT '00000000-0000-0000-0000-000000000000'::uuid AS "operationId",
+      'committed'::text AS "phase",${JSON.stringify(payload)}::jsonb AS "payload",
+      '2000-01-01T00:00:00.999999Z'::timestamptz AS "createdAt")
+    SELECT octet_length(jsonb_build_object('operationId',"operationId",'phase',"phase",
+      'payload',"payload",'row',to_jsonb(t)::text)::text)::bigint AS bytes FROM t`
+  const framing = (existing.n + 1n) * 2n + 256n
+  if (
+    existing.n >= 32n ||
+    existing.bytes + candidate.bytes + framing + BigInt(proofReservation) > BigInt(epochChainBytes)
+  )
+    throw new Error('EPOCH_TRANSITION_BUDGET')
+}
+
+export async function assertEpochTransitionAdmission(
+  tx: Transaction,
+  authorization: EpochSignedDocument,
+  authorizationHash: string,
+  admittedAt: string
+) {
+  // Before burning a nonce, reserve the bounded proof in both JSON copies and
+  // their escaping/whitespace. Its exact size is checked again before mutation.
+  await assertTransitionBudget(
+    tx,
+    {
+      kind: epochTransitionKind,
+      authorization,
+      authorizationHash,
+      admittedAt,
+      consumption: null
+    },
+    6 * epochConsumptionProofBytes
+  )
+}
+
+export async function assertEpochTransitionEventFits(tx: Transaction, event: EpochTransitionEvent) {
+  await assertTransitionBudget(tx, event)
 }
 export async function verifyEpochCheckpointHistory(
   tx: Transaction,
