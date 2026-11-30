@@ -29,7 +29,9 @@ class InvalidConnectionHeader extends Error {
   }
 }
 function stripHopHeaders(headers: Headers, source: 'client' | 'upstream') {
-  const nominated = (headers.get('connection')?.split(',') ?? []).map((s) => s.trim()).filter(Boolean)
+  const nominated = (headers.get('connection')?.split(',') ?? [])
+    .map((s) => s.trim())
+    .filter(Boolean)
   // Validate the whole list before Headers.delete can throw on an invalid name.
   if (nominated.some((name) => !headerToken.test(name))) throw new InvalidConnectionHeader(source)
   for (const name of [...nominated, ...hopHeaders]) {
@@ -180,7 +182,11 @@ export async function proxyApiRequest(
     outgoing.delete('x-request-id')
     outgoing.delete('x-application-request-id')
     if (applicationRequestId) outgoing.set('x-application-request-id', applicationRequestId)
-    const body = upstream.body ? tracked(upstream.body, true) : null
+    const isNullBody = [204, 205, 304].includes(upstream.status)
+    if (isNullBody && upstream.body) {
+      upstream.body.cancel().catch(() => {})
+    }
+    const body = !isNullBody && upstream.body ? tracked(upstream.body, true) : null
     if (!body) cleanup()
     response = new Response(body, { status: upstream.status, headers: outgoing })
   } catch (error) {
@@ -189,15 +195,21 @@ export async function proxyApiRequest(
     const clientError = invalidConnection && error.source === 'client'
     statusSource = invalidConnection && error.source === 'upstream' ? 'upstream' : 'proxy'
     applicationRequestId = null
+    const aborted = !invalidConnection && request.signal.aborted && !expired
     if (!invalidConnection) {
-      failure = expired
-        ? { class: 'TimeoutError', codes: ['ETIMEDOUT'] }
-        : safeTransportFailure(error)
+      failure = aborted
+        ? { class: 'AbortError', codes: ['ABORT_ERR'] }
+        : expired
+          ? { class: 'TimeoutError', codes: ['ETIMEDOUT'] }
+          : safeTransportFailure(error)
     }
     response = Response.json(
-      { code: clientError ? 'INVALID_INPUT' : 'UNAVAILABLE', retryable: !clientError,
-        requestId: proxyRequestId },
-      { status: clientError ? 400 : 502 }
+      {
+        code: clientError ? 'INVALID_INPUT' : aborted ? 'ABORTED' : 'UNAVAILABLE',
+        retryable: !clientError && !aborted,
+        requestId: proxyRequestId
+      },
+      { status: clientError ? 400 : aborted ? 499 : 502 }
     )
   }
   response.headers.set('x-proxy-request-id', proxyRequestId)
