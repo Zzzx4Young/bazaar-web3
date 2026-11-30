@@ -1,4 +1,10 @@
 import {
+  epochBackupDigest,
+  readEpochTarget,
+  type EpochTransitionPlan,
+  type EpochRestoreOptions
+} from '../auth/epoch-transition.js'
+import {
   lockPrivateFiles,
   referenceIssues,
   assertReferencesComplete,
@@ -10,6 +16,7 @@ import { randomUUID, createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { Transaction } from '../database/transaction.js'
 import type { PrismaClient } from '../generated/prisma/client.js'
 import type { LedgerWitness } from '../auth/ledger-witness.js'
 import { PostgresWalletSecurityLedger } from '../auth/postgres-wallet-security-ledger.js'
@@ -21,7 +28,12 @@ import { ChainIndexer } from '../web3/chain-indexer.js'
 import { RefundJournal } from '../web3/refund-journal.js'
 import { RefundRecoveryService } from '../web3/refund-recovery.service.js'
 import { chainScope, lockChain, deploymentDigest } from '../web3/escrow-projector.js'
-import { PrivateBackupService, privateRoot, pgChild } from './private-backup.js'
+import {
+  PrivateBackupService,
+  privateRoot,
+  pgChild,
+  type BackupManifest
+} from './private-backup.js'
 import { decryptBackupPart, encryptedPartHash } from './backup-crypto.js'
 import type { PrivateObjectStore } from './object-store.js'
 import {
@@ -42,9 +54,104 @@ export class PrivateRecoveryService {
     readonly config: Web3Config,
     readonly observer: DualChainObserver
   ) {}
-  async restoreIsolated(id: string, target: PrismaClient, url: URL, store: PrivateObjectStore) {
+  async restoreIsolated(
+    id: string,
+    target: PrismaClient,
+    url: URL,
+    store: PrivateObjectStore,
+    options?: EpochRestoreOptions
+  ) {
+    if (options) {
+      await this.prepareIsolated(id, target, url, store, options.plan)
+      return this.completeIsolated(target, url, store, options)
+    }
+    return this.restoreInternal(id, target, url, store)
+  }
+  async prepareIsolated(
+    id: string,
+    target: PrismaClient,
+    url: URL,
+    store: PrivateObjectStore,
+    plan: EpochTransitionPlan
+  ) {
+    return this.restoreInternal(id, target, url, store, plan)
+  }
+  private async assertEpochTarget(
+    target: PrismaClient | Transaction,
+    url: URL,
+    manifest: BackupManifest,
+    plan: EpochTransitionPlan
+  ) {
+    if (
+      plan.backupId !== manifest.id ||
+      plan.backupDigest !== epochBackupDigest(manifest) ||
+      url.pathname !== '/' + plan.target.databaseName ||
+      url.searchParams.get('schema') !== plan.target.schemaName ||
+      manifest.schema !== plan.target.schemaName ||
+      stable(await readEpochTarget(target)) !== stable(plan.target)
+    )
+      throw new Error('EPOCH_RESTORE_TARGET_MISMATCH')
+  }
+  async completeIsolated(
+    target: PrismaClient,
+    url: URL,
+    store: PrivateObjectStore,
+    options: EpochRestoreOptions
+  ) {
+    const { plan, handler } = options
+    const manifest = await this.backup.read(plan.backupId)
+    await this.assertEpochTarget(target, url, manifest, plan)
+    const gate = await target.privateRecoveryState.findUniqueOrThrow({ where: { singleton: true } })
+    const checks = gate.checks as {
+      epochPrepared?: boolean
+      epochPlanHash?: string
+      epochPrepareMissing?: string[]
+      controlledRecovery?: boolean
+    }
+    if (
+      gate.runId !== plan.runId ||
+      gate.backupId !== plan.backupId ||
+      !['isolated', 'verified'].includes(gate.status) ||
+      !checks.epochPrepared ||
+      checks.epochPlanHash !== digest(plan)
+    )
+      throw new Error('EPOCH_RESTORE_NOT_PREPARED')
+    await handler.apply(plan)
+    await this.assertEpochTarget(target, url, manifest, plan)
+    const after = await target.privateRecoveryState.findUniqueOrThrow({
+      where: { singleton: true }
+    })
+    if (
+      after.runId !== plan.runId ||
+      after.backupId !== plan.backupId ||
+      !['isolated', 'verified'].includes(after.status) ||
+      (after.checks as { epochPlanHash?: string }).epochPlanHash !== digest(plan)
+    )
+      throw new Error('EPOCH_RESTORE_TARGET_CHANGED')
+    // No object copy/decryption here. This is a resumable business projection of
+    // an already authenticated, independently committed, same-run epoch.
+    return this.finishProjection(
+      plan.backupId,
+      target,
+      url,
+      manifest,
+      plan.runId,
+      [...(checks.epochPrepareMissing ?? [])],
+      new Date(),
+      checks.controlledRecovery === true,
+      options
+    )
+  }
+  private async restoreInternal(
+    id: string,
+    target: PrismaClient,
+    url: URL,
+    store: PrivateObjectStore,
+    plan?: EpochTransitionPlan
+  ) {
     const manifest = await this.backup.read(id)
     await this.walletWitness.verify()
+    if (plan) await this.assertEpochTarget(target, url, manifest, plan)
     if (
       url.pathname === this.backup.url.pathname ||
       !/^\/bazaar_web3_restore_[a-f0-9]{16,40}$/.test(url.pathname) ||
@@ -55,7 +162,7 @@ export class PrivateRecoveryService {
       { n: bigint }[]
     >`SELECT count(*)::bigint AS n FROM information_schema.tables WHERE table_schema=${manifest.schema}`
     if (occupied.n !== 0n) throw new Error('Restore schema is not empty')
-    const runId = randomUUID(),
+    const runId = plan?.runId ?? randomUUID(),
       scratch = await mkdtemp(join(this.backup.root, '.restore-')),
       missing: string[] = []
     const directory = join(this.backup.root, id)
@@ -178,115 +285,171 @@ export class PrivateRecoveryService {
         const upload = await target.privateUpload.findUniqueOrThrow({ where: { id: v.uploadId } })
         if (upload.status === 'ready' && !copied.has(v.id)) missing.push('unbacked version:' + v.id)
       }
-      const walletState = await this.walletWitness.run(async (tx) => {
-        const heads = await tx.$queryRaw<
-          {
-            accountId: string
-            chainId: number
-            address: string | null
-            bindingVersion: number
-            revision: bigint
-            pendingOperationId: string | null
-            payout: unknown
-          }[]
-        >`SELECT * FROM "WalletLedgerAccount"`
-        const claims = await tx.$queryRaw<
-          { accountId: string; chainId: number; address: string }[]
-        >`SELECT * FROM "WalletLedgerClaim"`
-        const [meta] = await tx.$queryRaw<
-          { recoveryEpoch: string }[]
-        >`SELECT "recoveryEpoch" FROM "WalletLedgerMeta" WHERE "singleton"=true`
-        const newEpoch = randomUUID()
+      if (plan) {
+        await this.assertEpochTarget(target, url, manifest, plan)
+        const gate = await target.privateRecoveryState.findUniqueOrThrow({
+          where: { singleton: true }
+        })
+        if (gate.runId !== plan.runId) throw new Error('Recovery run changed')
+        await target.privateRecoveryState.update({
+          where: { singleton: true },
+          data: {
+            checks: {
+              ...(gate.checks as object),
+              epochPrepared: true,
+              epochPlanHash: digest(plan),
+              epochPrepareMissing: missing,
+              epochPlan:
+                plan as unknown as import('../generated/prisma/client.js').Prisma.InputJsonValue
+            }
+          }
+        })
+        return { runId, manifest, missing }
+      }
+      return this.finishProjection(
+        id,
+        target,
+        url,
+        manifest,
+        runId,
+        missing,
+        now,
+        controlledRecovery
+      )
+    } finally {
+      await rm(scratch, { recursive: true, force: true })
+    }
+  }
+  private async finishProjection(
+    id: string,
+    target: PrismaClient,
+    url: URL,
+    manifest: BackupManifest,
+    runId: string,
+    missing: string[],
+    now: Date,
+    controlledRecovery: boolean,
+    options?: EpochRestoreOptions
+  ) {
+    const walletState = await this.walletWitness.run(async (tx) => {
+      const heads = await tx.$queryRaw<
+        {
+          accountId: string
+          chainId: number
+          address: string | null
+          bindingVersion: number
+          revision: bigint
+          pendingOperationId: string | null
+          payout: unknown
+        }[]
+      >`SELECT * FROM "WalletLedgerAccount"`
+      const claims = await tx.$queryRaw<
+        { accountId: string; chainId: number; address: string }[]
+      >`SELECT * FROM "WalletLedgerClaim"`
+      const [meta] = await tx.$queryRaw<
+        { recoveryEpoch: string }[]
+      >`SELECT "recoveryEpoch" FROM "WalletLedgerMeta" WHERE "singleton"=true`
+      const newEpoch = options?.plan.newEpoch ?? randomUUID()
+      if (options) {
+        if (meta.recoveryEpoch !== newEpoch) throw new Error('EPOCH_RESTORE_EPOCH_MISMATCH')
+      } else
         await tx.$executeRaw`UPDATE "WalletLedgerMeta" SET "recoveryEpoch"=${newEpoch}::uuid WHERE "singleton"=true`
-        return { heads, claims, epoch: newEpoch, previousEpoch: meta.recoveryEpoch }
+      return { heads, claims, epoch: newEpoch, previousEpoch: meta.recoveryEpoch }
+    })
+    for (const h of walletState.heads) {
+      if (h.pendingOperationId) {
+        missing.push('pending wallet operation:' + h.accountId)
+        continue
+      }
+      if (!(await target.account.findUnique({ where: { id: h.accountId } }))) {
+        missing.push('wallet account missing:' + h.accountId)
+        continue
+      }
+      // Clear stale address projections first so address reuse within the same
+      // account binding history cannot trip a transient unique constraint.
+      await target.walletIdentity.updateMany({
+        where: { accountId: h.accountId, chainId: h.chainId },
+        data: { address: null }
       })
-      for (const h of walletState.heads) {
-        if (h.pendingOperationId) {
-          missing.push('pending wallet operation:' + h.accountId)
-          continue
+      await target.walletIdentity.upsert({
+        where: { accountId_chainId: { accountId: h.accountId, chainId: h.chainId } },
+        create: {
+          accountId: h.accountId,
+          chainId: h.chainId,
+          address: h.address,
+          bindingVersion: h.bindingVersion,
+          securityRevision: h.revision
+        },
+        update: {
+          address: h.address,
+          bindingVersion: h.bindingVersion,
+          securityRevision: h.revision
         }
-        if (!(await target.account.findUnique({ where: { id: h.accountId } }))) {
-          missing.push('wallet account missing:' + h.accountId)
-          continue
-        }
-        // Clear stale address projections first so address reuse within the same
-        // account binding history cannot trip a transient unique constraint.
-        await target.walletIdentity.updateMany({
-          where: { accountId: h.accountId, chainId: h.chainId },
-          data: { address: null }
-        })
-        await target.walletIdentity.upsert({
-          where: { accountId_chainId: { accountId: h.accountId, chainId: h.chainId } },
-          create: {
-            accountId: h.accountId,
-            chainId: h.chainId,
-            address: h.address,
-            bindingVersion: h.bindingVersion,
-            securityRevision: h.revision
-          },
-          update: {
-            address: h.address,
-            bindingVersion: h.bindingVersion,
-            securityRevision: h.revision
-          }
-        })
-        const payout = h.payout as { confirmationId?: string } | null
-        await target.sellerPayoutConfirmation.updateMany({
-          where: {
-            accountId: h.accountId,
-            chainId: h.chainId,
-            ...(payout?.confirmationId ? { id: { not: payout.confirmationId } } : {})
-          },
-          data: { revokedAt: now }
-        })
-        if (
-          payout?.confirmationId &&
-          !(await target.sellerPayoutConfirmation.findUnique({
-            where: { id: payout.confirmationId }
-          }))
-        )
-          missing.push('payout evidence missing:' + h.accountId)
-      }
-      for (const c of walletState.claims) {
-        if (!(await target.account.findUnique({ where: { id: c.accountId } }))) {
-          missing.push('claim account missing:' + c.accountId)
-          continue
-        }
-        const old = await target.walletClaim.findUnique({
-          where: { chainId_address: { chainId: c.chainId, address: c.address } }
-        })
-        if (old && old.accountId !== c.accountId) {
-          missing.push('wallet owner conflict:' + c.address)
-          continue
-        }
-        await target.walletClaim.upsert({
-          where: { chainId_address: { chainId: c.chainId, address: c.address } },
-          create: { accountId: c.accountId, chainId: c.chainId, address: c.address },
-          update: {}
-        })
-      }
-      // Quotas are projections. Count retained ready versions, never charge deleted
-      // copies or blindly trust counters restored before a later deletion.
-      for (const q of await target.privateFileQuota.findMany()) {
-        const active = await target.privateUpload.findMany({
-          where: { accountId: q.accountId, status: 'ready' }
-        })
-        const pending = await target.privateUpload.findMany({
-          where: {
-            accountId: q.accountId,
-            status: { in: ['uploading', 'receiving', 'quarantined', 'checking', 'cleanup_pending'] }
-          }
-        })
-        if (pending.length) missing.push('unfinished upload recovery:' + q.accountId)
-        await target.privateFileQuota.update({
-          where: { accountId: q.accountId },
-          data: { usedBytes: active.reduce((n, u) => n + BigInt(u.actualBytes ?? 0), 0n) }
-        })
-      }
-      const quotas = await target.privateFileQuota.findMany()
-      await target.privateFileGlobal.updateMany({
-        data: { usedBytes: quotas.reduce((n, q) => n + q.usedBytes, 0n) }
       })
+      const payout = h.payout as { confirmationId?: string } | null
+      await target.sellerPayoutConfirmation.updateMany({
+        where: {
+          accountId: h.accountId,
+          chainId: h.chainId,
+          ...(payout?.confirmationId ? { id: { not: payout.confirmationId } } : {})
+        },
+        data: { revokedAt: now }
+      })
+      if (
+        payout?.confirmationId &&
+        !(await target.sellerPayoutConfirmation.findUnique({
+          where: { id: payout.confirmationId }
+        }))
+      )
+        missing.push('payout evidence missing:' + h.accountId)
+    }
+    for (const c of walletState.claims) {
+      if (!(await target.account.findUnique({ where: { id: c.accountId } }))) {
+        missing.push('claim account missing:' + c.accountId)
+        continue
+      }
+      const old = await target.walletClaim.findUnique({
+        where: { chainId_address: { chainId: c.chainId, address: c.address } }
+      })
+      if (old && old.accountId !== c.accountId) {
+        missing.push('wallet owner conflict:' + c.address)
+        continue
+      }
+      await target.walletClaim.upsert({
+        where: { chainId_address: { chainId: c.chainId, address: c.address } },
+        create: { accountId: c.accountId, chainId: c.chainId, address: c.address },
+        update: {}
+      })
+    }
+    // Quotas are projections. Count retained ready versions, never charge deleted
+    // copies or blindly trust counters restored before a later deletion.
+    for (const q of await target.privateFileQuota.findMany()) {
+      const active = await target.privateUpload.findMany({
+        where: { accountId: q.accountId, status: 'ready' }
+      })
+      const pending = await target.privateUpload.findMany({
+        where: {
+          accountId: q.accountId,
+          status: { in: ['uploading', 'receiving', 'quarantined', 'checking', 'cleanup_pending'] }
+        }
+      })
+      if (pending.length) missing.push('unfinished upload recovery:' + q.accountId)
+      await target.privateFileQuota.update({
+        where: { accountId: q.accountId },
+        data: { usedBytes: active.reduce((n, u) => n + BigInt(u.actualBytes ?? 0), 0n) }
+      })
+    }
+    const quotas = await target.privateFileQuota.findMany()
+    await target.privateFileGlobal.updateMany({
+      data: { usedBytes: quotas.reduce((n, q) => n + q.usedBytes, 0n) }
+    })
+    const existing = await this.backup.ledger.find('restore', runId + ':isolated')
+    if (
+      existing &&
+      (existing.payload.backupId !== id || existing.payload.recoveryEpoch !== walletState.epoch)
+    )
+      throw new Error('EPOCH_RESTORE_PROJECTION_CONFLICT')
+    if (!existing)
       await this.backup.ledger.append('restore', runId + ':isolated', {
         runId,
         backupId: id,
@@ -294,30 +457,38 @@ export class PrivateRecoveryService {
         createdAt: now.toISOString(),
         missing
       })
-      await target.$transaction(async (tx) => {
-        await lockChain(tx, chainScope(this.config))
-        await lockPrivateFiles(tx)
-        const current = await tx.privateRecoveryState.findUniqueOrThrow({
-          where: { singleton: true }
-        })
-        if (current.runId !== runId) throw new Error('Recovery run changed')
-        await tx.privateRecoveryState.update({
-          where: { singleton: true },
-          data: {
-            checks: {
-              missing,
-              database: url.pathname,
-              controlledRecovery:
-                controlledRecovery ||
-                (current.checks as { controlledRecovery?: boolean }).controlledRecovery === true
-            }
-          }
-        })
+    await target.$transaction(async (tx) => {
+      await lockChain(tx, chainScope(this.config))
+      await lockPrivateFiles(tx)
+      const current = await tx.privateRecoveryState.findUniqueOrThrow({
+        where: { singleton: true }
       })
-      return { runId, manifest, missing }
-    } finally {
-      await rm(scratch, { recursive: true, force: true })
-    }
+      if (current.runId !== runId) throw new Error('Recovery run changed')
+      if (options) {
+        await this.assertEpochTarget(tx, url, manifest, options.plan)
+        if (
+          current.backupId !== options.plan.backupId ||
+          !['isolated', 'verified'].includes(current.status) ||
+          (current.checks as { epochPlanHash?: string }).epochPlanHash !== digest(options.plan)
+        )
+          throw new Error('EPOCH_RESTORE_TARGET_CHANGED')
+      }
+      await tx.privateRecoveryState.update({
+        where: { singleton: true },
+        data: {
+          checks: {
+            ...(current.checks as object),
+            ...(options ? { epochProjectionComplete: true } : {}),
+            missing,
+            database: url.pathname,
+            controlledRecovery:
+              controlledRecovery ||
+              (current.checks as { controlledRecovery?: boolean }).controlledRecovery === true
+          }
+        }
+      })
+    })
+    return { runId, manifest, missing }
   }
   async reconcile(target: PrismaClient) {
     await this.walletWitness.verify()
