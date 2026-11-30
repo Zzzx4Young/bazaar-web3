@@ -27,8 +27,15 @@ if (
   throw new Error(
     'Explicit restore backupID or reference-reconciliation runID, restore DB, isolated file store, owner ledger credentials and backup directory required'
   )
+function restoreTargetUrl(file) {
+  try {
+    return new URL(protectedText(file))
+  } catch {
+    throw new Error('AUTHORIZED_RESTORE_TARGET_URL')
+  }
+}
 const r = await lifecycleRuntime({ connectSource: false }),
-  targetUrl = new URL(protectedText(process.env.PRIVATE_RESTORE_DATABASE_URL_FILE)),
+  targetUrl = restoreTargetUrl(process.env.PRIVATE_RESTORE_DATABASE_URL_FILE),
   target = new DatabaseService(targetUrl.toString()),
   security = new DatabaseService(protectedText(process.env.WEB3_SECURITY_LEDGER_OWNER_URL_FILE))
 try {

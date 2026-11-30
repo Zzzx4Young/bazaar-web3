@@ -52,6 +52,18 @@ for (const publication of [false, true]) {
     const [untouched] = await f.restored.target.client
       .$queryRaw`SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema=${f.db.schema}`
     assert.equal(untouched.n, 0)
+    const malformedUrl = await f.command(
+      ['--prepare-authorized-restore', f.backup.id, f.planFile, f.unsignedFile],
+      {
+        PRIVATE_RESTORE_DATABASE_URL_FILE: await f.put(
+          'malformed-target-url',
+          'postgresql://fixture:W04_SYNTHETIC_INVALID_URL_CANARY@['
+        )
+      }
+    )
+    assert.equal(malformedUrl.code, 1)
+    assert.doesNotMatch(malformedUrl.output, /W04_SYNTHETIC_INVALID_URL_CANARY/)
+    assert.match(malformedUrl.output, /AUTHORIZED_RESTORE_TARGET_URL/)
     const before = await readFile(join(f.env.WEB3_SECURITY_WITNESS_DIR, 'head.json'), 'utf8')
     const started = Date.now()
     const prepared = await f.prepare()
