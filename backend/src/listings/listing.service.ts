@@ -1,12 +1,12 @@
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { requireActiveAccount } from '../accounts/require-active-account.js'
 import { DomainError } from '../common/domain-error.js'
-import { paginationPolicy } from '../common/pagination-policy.js'
-import { idInput, objectInput, positiveInteger, textInput } from '../common/input.js'
+import { idInput, objectInput, paginationInput, positiveInteger, textInput } from '../common/input.js'
 import { transact } from '../database/transaction.js'
 import { currencyCodes, currencyInput, priceInput } from '../pricing/currencies.js'
 import { RatesService } from '../pricing/rates.service.js'
 import { ListingCommands } from './listing-commands.js'
+import { lockListing } from './listing-lock.js'
 import { categoryInput } from './categories.js'
 import { favoritesMaxIds } from './favorites-policy.js'
 import { listingTextPolicy } from './listing-policy.js'
@@ -62,7 +62,9 @@ export class ListingService {
       testnetPurchaseBlockReason,
       type: listing.type,
       saleMode: listing.saleMode,
-      canEdit: listing.saleMode !== 'one_off' || listing._count.orderListingRows === 0,
+      canEdit:
+        listing.reviewStatus === 'clear' &&
+        (listing.saleMode !== 'one_off' || listing._count.orderListingRows === 0),
       title: listing.title,
       description: listing.description,
       category: listing.category,
@@ -228,14 +230,17 @@ export class ListingService {
     const id = await transact(this.client, async (tx) => {
       await requireActiveAccount(tx, actorId)
       if (replacementOfListingId) {
-        const old = await tx.listing.findUnique({ where: { id: replacementOfListingId } })
-        if (!old || old.sellerId !== actorId || old.type !== type ||
+        const old = await lockListing(tx, replacementOfListingId).catch((error: unknown) => {
+          if (error instanceof DomainError && error.code === 'NOT_FOUND')
+            throw new DomainError('INVALID_INPUT')
+          throw error
+        })
+        if (old.sellerId !== actorId || old.type !== type ||
           old.saleMode !== 'one_off' ||
           !(await tx.order.count({ where: { listingId: old.id } })))
           throw new DomainError('INVALID_INPUT')
         if (old.reviewStatus === 'clear' && old.commitmentVersion === commitmentVersion &&
           old.commitment) throw new DomainError('UNAVAILABLE')
-        await tx.$queryRaw`SELECT "id" FROM "Listing" WHERE "id" = ${old.id}::uuid FOR UPDATE`
         if (await tx.order.count({ where: { listingId: old.id,
           status: { in: ['pending_payment', 'pending_delivery', 'pending_acceptance', 'issue'] }
         } })) throw new DomainError('UNAVAILABLE')
@@ -372,14 +377,7 @@ export class ListingService {
       ...(actorId ? ['publicationStatus'] : [])
     ]
     const input = objectInput(query, keys, [])
-    const pageNumber = (value: unknown, fallback: number, max: number) => {
-      if (value === undefined) return fallback
-      if (typeof value !== 'string' || !/^[1-9][0-9]{0,4}$/.test(value))
-        throw new DomainError('INVALID_INPUT')
-      return positiveInteger(Number(value), max)
-    }
-    const page = pageNumber(input.page, paginationPolicy.firstPage, paginationPolicy.maxPage),
-      limit = pageNumber(input.limit, paginationPolicy.defaultLimit, paginationPolicy.maxLimit)
+    const { page, limit } = paginationInput(input)
     const sort = input.sort ?? 'newest'
     if (typeof sort !== 'string' || !['newest', 'price_asc', 'price_desc'].includes(sort))
       throw new DomainError('INVALID_INPUT')
@@ -433,7 +431,7 @@ export class ListingService {
           ? Prisma.sql`${sortPrice} ASC, l.id ASC`
           : Prisma.sql`${sortPrice} DESC, l.id DESC`
     const testnetBlockReason = Prisma.sql`CASE
-      WHEN l."reviewStatus" <> 'clear' OR l."commitmentVersion" IS DISTINCT FROM 1 OR l.commitment IS NULL
+      WHEN l."reviewStatus" <> 'clear' OR l."commitmentVersion" IS DISTINCT FROM ${commitmentVersion} OR l.commitment IS NULL
         THEN 'missing_commitment'
       WHEN ${!this.testnetConfig} THEN 'testnet_unavailable'
       WHEN NOT EXISTS (SELECT 1 FROM "ListingTestnetPrice" tp
@@ -467,9 +465,9 @@ export class ListingService {
           'id', l.id,
           'seller', jsonb_build_object('id', a.id, 'displayName', a."displayName"),
           'type', l.type, 'saleMode', l."saleMode",
-          'canEdit', l."saleMode" <> 'one_off' OR NOT EXISTS (
+          'canEdit', l."reviewStatus" = 'clear' AND (l."saleMode" <> 'one_off' OR NOT EXISTS (
             SELECT 1 FROM "Order" o WHERE o."listingId" = l.id
-          ),
+          )),
           'title', l.title, 'description', l.description,
           'category', l.category,
           'price', jsonb_build_object('amount', l."priceAmount"::text, 'currency', l.currency),
@@ -491,10 +489,10 @@ export class ListingService {
           'commitment', l.commitment, 'commitmentVersion', l."commitmentVersion",
           'replacementOfListingId', l."replacementOfListingId",
           'reviewStatus', l."reviewStatus", 'reviewPending', l."reviewPending", 'reviewKind', l."reviewKind",
-          'purchaseEligible', l."reviewStatus" = 'clear' AND l."commitmentVersion" = 1
+          'purchaseEligible', l."reviewStatus" = 'clear' AND l."commitmentVersion" = ${commitmentVersion}
             AND l.commitment IS NOT NULL,
           'purchaseBlockReason', CASE WHEN l."reviewStatus" <> 'clear' THEN 'under_review'
-            WHEN l."commitmentVersion" IS DISTINCT FROM 1 OR l.commitment IS NULL
+            WHEN l."commitmentVersion" IS DISTINCT FROM ${commitmentVersion} OR l.commitment IS NULL
               THEN 'missing_commitment' ELSE NULL END,
           'media', coalesce((SELECT jsonb_agg(jsonb_build_object(
             'id', lm."mediaId", 'position', lm.position,

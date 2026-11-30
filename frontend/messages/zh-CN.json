@@ -278,9 +278,15 @@
     "invalidImages": "请选择至多 8 张 JPEG、PNG 或 WebP 图片，每张不超过 5 MiB。",
     "signInAgain": "请重新登录后上传图片。",
     "withdrawn": "商品已下架",
+    "republished": "商品已重新上架",
     "updated": "商品已更新",
     "updateError": "更新失败：{error}",
+    "filterPublished": "已发布",
+    "filterWithdrawn": "已下架",
+    "filterAll": "全部",
     "empty": "暂无已发布商品。",
+    "emptyWithdrawn": "暂无已下架商品。",
+    "emptyAll": "暂无商品。",
     "title": "商品标题",
     "price": "商品价格",
     "description": "商品描述",
@@ -295,7 +301,8 @@
     "repeatable": "可重复销售",
     "edit": "编辑",
     "locked": "已有订单，一次性商品不可编辑",
-    "withdraw": "下架"
+    "withdraw": "下架",
+    "republish": "重新上架"
   },
   "profileHeader": {
     "alphaAccount": "Alpha 账户",
@@ -457,6 +464,7 @@
   },
   "publishUi": {
     "title": "发布商品",
+    "hint": "商品及数字授权元数据将写入 Alpha 服务端；私有交付链接在订单付款后单独提交。",
     "saleModeHint": "销售次数不代表授权范围。请在授权说明中写明买家实际获得的权利。",
     "digitalTerms": "数字商品说明",
     "sellerStatementHint": "以下内容将作为卖家声明展示给买家；实际交付链接或密钥请在订单交付阶段填写。",

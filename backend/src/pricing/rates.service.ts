@@ -1,7 +1,9 @@
 import { type PrismaClient, type RateSnapshot } from '../generated/prisma/client.js'
 import { DomainError } from '../common/domain-error.js'
 import { currencyCodes } from './currencies.js'
-import { rateSnapshotTtlMs, rateProviderTimeoutMs, rateProviderMaxResponseBytes } from './rates-policy.js'
+export const rateSnapshotTtlMs = 60 * 60 * 1000
+export const rateProviderTimeoutMs = 3000
+export const rateProviderMaxResponseBytes = 128 * 1024
 
 export type RateLoader = () => Promise<unknown>
 

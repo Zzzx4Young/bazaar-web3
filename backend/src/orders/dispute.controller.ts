@@ -1,8 +1,7 @@
-import { Body, Controller, Headers, HttpCode, Inject, Param, Post, Query, Req } from '@nestjs/common'
+import { Body, Controller, Headers, HttpCode, Inject, Optional, Param, Post, Query, Req } from '@nestjs/common'
 import { type AuthRequest } from '../auth/auth.guard.js'
 import { DomainError } from '../common/domain-error.js'
-import { paginationPolicy } from '../common/pagination-policy.js'
-import { idInput, objectInput, positiveInteger } from '../common/input.js'
+import { idInput, objectInput, paginationInput } from '../common/input.js'
 import { DatabaseService } from '../database/database.service.js'
 import { OrderCommands } from './order-commands.js'
 import { idempotencyKey } from './idempotency-key.js'
@@ -12,8 +11,11 @@ export class DisputeController {
   private readonly commands: OrderCommands
   private readonly client: DatabaseService['client']
 
-  constructor(@Inject(DatabaseService) database: DatabaseService) {
-    this.commands = new OrderCommands(database.client)
+  constructor(
+    @Inject(DatabaseService) database: DatabaseService,
+    @Optional() @Inject(OrderCommands) commands?: OrderCommands
+  ) {
+    this.commands = commands ?? new OrderCommands(database.client)
     this.client = database.client
   }
 
@@ -26,14 +28,7 @@ export class DisputeController {
   async list(@Req() request: AuthRequest, @Query() query: Record<string, unknown>) {
     this.requireAdmin(request)
     const input = objectInput(query, ['page', 'limit'], [])
-    const parse = (value: unknown, fallback: number, max: number) => {
-      if (value === undefined) return fallback
-      if (typeof value !== 'string' || !/^[1-9][0-9]{0,3}$/.test(value))
-        throw new DomainError('INVALID_INPUT')
-      return positiveInteger(Number(value), max)
-    }
-    const page = parse(input.page, paginationPolicy.firstPage, paginationPolicy.maxPage)
-    const limit = parse(input.limit, paginationPolicy.defaultLimit, paginationPolicy.maxLimit)
+    const { page, limit } = paginationInput(input)
     const where = { status: 'issue' as const, refundBuyerRows: { some: { status: 'pending' as const } } }
     const total = await this.client.order.count({ where })
     const orders = await this.client.order.findMany({

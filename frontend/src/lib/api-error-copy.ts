@@ -1,11 +1,7 @@
-import en from '../../messages/en.json'
-import zh from '../../messages/zh-CN.json'
+import { apiErrorCatalogs } from './api-error-catalogs'
 import { BackendError, backendErrorCode } from './backend-api'
-import { type ApiErrorCode } from './api-error-codes'
 
-const catalogs = { en: en.apiErrors, 'zh-CN': zh.apiErrors } satisfies Record<
-  'en' | 'zh-CN', Record<ApiErrorCode, string>
->
+const catalogs = apiErrorCatalogs
 
 // Keep machine-readable codes and request IDs in BackendError for diagnostics.
 // Only catalog copy crosses the UI boundary.

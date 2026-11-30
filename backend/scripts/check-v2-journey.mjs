@@ -3,7 +3,7 @@ import { correlateOrderEvents } from './order-trace-correlation.mjs'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { chromium } from '../../frontend/node_modules/playwright/index.mjs'
 import { sandbox, connect } from '../tests/helpers/database.mjs'
 import { createApp } from '../dist/app.js'
@@ -114,9 +114,31 @@ try {
   app = await createApp(readConfig({ DATABASE_URL: runtimeUrl.toString(), APP_ORIGIN: origin }), false, { logRequest: (entry) => requestLogs.push(entry) })
   await app.listen(0, '127.0.0.1')
   const backendPort = app.getHttpServer().address().port
-  frontend = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '--hostname', '127.0.0.1', '--port', String(port)], {
-    cwd: new URL('../../frontend/', import.meta.url),
-    env: { ...process.env, BACKEND_ORIGIN: `http://127.0.0.1:${backendPort}` },
+  const frontendDir = new URL('../../frontend/', import.meta.url)
+  const distDir = `.next-e2e-v2-${suffix}`
+  const tsconfigName = `tsconfig.e2e-v2-${suffix}.json`
+  const baseTsconfig = JSON.parse(await readFile(new URL('tsconfig.json', frontendDir), 'utf8'))
+  baseTsconfig.include = [...baseTsconfig.include, `${distDir}/types/**/*.ts`]
+  await writeFile(
+    new URL(tsconfigName, frontendDir),
+    `${JSON.stringify(baseTsconfig, null, 2)}\n`,
+    { flag: 'wx' }
+  )
+  const frontendEnv = {
+    ...process.env,
+    NEXT_TELEMETRY_DISABLED: '1',
+    NEXT_DIST_DIR: distDir,
+    NEXT_TS_CONFIG: tsconfigName,
+    BACKEND_ORIGIN: `http://127.0.0.1:${backendPort}`
+  }
+  execFileSync(process.execPath, ['node_modules/next/dist/bin/next', 'build'], {
+    cwd: frontendDir,
+    env: frontendEnv,
+    stdio: 'pipe'
+  })
+  frontend = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(port)], {
+    cwd: frontendDir,
+    env: frontendEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true
   })
@@ -152,13 +174,14 @@ try {
   const buyerPage = await buyerContext.newPage()
   const adminPage = await adminContext.newPage()
   const browserErrors = []
-  for (const page of [sellerPage, buyerPage, adminPage]) {
+  const attachBrowserErrorListeners = (page) => {
     page.on('pageerror', (error) => browserErrors.push(error.message))
     page.on('console', (message) => {
       if (message.type() === 'error' && /hydration|did not match|text content does not match/i.test(message.text()))
         browserErrors.push(message.text())
     })
   }
+  for (const page of [sellerPage, buyerPage, adminPage]) attachBrowserErrorListeners(page)
 
   stage = 'desktop and mobile listing search, filters, sort, and pagination'
   await buyerPage.goto(`${origin}/zh-CN/explore`)
@@ -408,6 +431,7 @@ try {
   } })
   await reviewSellerContext.tracing.start({ screenshots: true, snapshots: true, sources: true })
   const reviewSellerPage = await reviewSellerContext.newPage()
+  attachBrowserErrorListeners(reviewSellerPage)
   await login(reviewSellerPage, reviewSeller.loginName, password)
   await reviewSellerPage.goto(`${origin}/zh-CN/me`)
   await reviewSellerPage.getByLabel('来源说明').fill('Original material made by this seller')
@@ -457,6 +481,13 @@ try {
       // The process may already have exited.
     }
   }
+  await rm(new URL(`../../frontend/.next-e2e-v2-${suffix}`, import.meta.url), {
+    recursive: true,
+    force: true
+  })
+  await rm(new URL(`../../frontend/tsconfig.e2e-v2-${suffix}.json`, import.meta.url), {
+    force: true
+  })
   await app?.close()
   await observer?.onModuleDestroy()
   if (observeSchemaCreated && admin) await admin.client.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${observeSchema}" CASCADE`)

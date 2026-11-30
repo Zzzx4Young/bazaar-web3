@@ -1,7 +1,11 @@
 import { type PrismaClient } from '../generated/prisma/client.js'
 import { hashPassword, normalizeLogin } from '../auth/password.js'
 import { DomainError } from '../common/domain-error.js'
-import { accountProvisionPolicy } from './account-policy.js'
+export const accountProvisionPolicy = Object.freeze({
+  maxBatchSize: 50,
+  displayNameMaxLength: 80,
+  transactionTimeoutMs: 10_000
+})
 import { gmailIdentityKey } from '../auth/email-code.js'
 
 interface SeedAccount {

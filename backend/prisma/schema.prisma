@@ -213,6 +213,7 @@ model MediaAsset {
   orderRows        OrderMediaSnapshot[]
 
   @@index([sellerId, status, createdAt])
+  @@index([status, createdAt])
 }
 
 model ListingMedia {
@@ -389,6 +390,7 @@ model IssueRecord {
   refundIssueRows RefundRequest[] @relation("refundIssue")
 
   @@unique([id, orderId])
+  @@index([orderId, createdAt, id])
 }
 
 model RefundRequest {
@@ -406,6 +408,9 @@ model RefundRequest {
   refundBuyer   Order       @relation("refundBuyer", fields: [orderId, requestedBy], references: [id, buyerId], onDelete: Restrict, onUpdate: Restrict)
   refundSeller  Order?      @relation("refundSeller", fields: [orderId, approvedBy], references: [id, sellerId], onDelete: Restrict, onUpdate: Restrict)
   refundResolver Account?   @relation("refundResolver", fields: [resolvedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([orderId, createdAt, id])
+  @@index([status, orderId])
 }
 
 model SettlementRecord {

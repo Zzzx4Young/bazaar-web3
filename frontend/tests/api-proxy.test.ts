@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createServer, type Server } from 'node:http'
 import { once } from 'node:events'
 import { proxyApiRequest } from '../src/lib/api-proxy'
@@ -7,6 +7,9 @@ import { backendPost, BackendError } from '../src/lib/backend-api'
 import { apiErrorCopy } from '../src/lib/api-error-copy'
 
 const servers: Server[] = []
+beforeEach(() => {
+  vi.unstubAllGlobals()
+})
 afterEach(async () => {
   vi.clearAllTimers()
   vi.useRealTimers()

@@ -1,4 +1,5 @@
 import { DomainError } from './domain-error.js'
+import { paginationPolicy } from './pagination-policy.js'
 
 export function objectInput(
   value: unknown,
@@ -35,4 +36,18 @@ export function positiveInteger(value: unknown, max = 2147483647) {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > max)
     throw new DomainError('INVALID_INPUT')
   return value
+}
+
+export function queryPositiveInteger(value: unknown, fallback: number, max: number) {
+  if (value === undefined) return fallback
+  if (typeof value !== 'string' || !/^[1-9][0-9]{0,4}$/.test(value))
+    throw new DomainError('INVALID_INPUT')
+  return positiveInteger(Number(value), max)
+}
+
+export function paginationInput(input: Record<string, unknown>) {
+  return {
+    page: queryPositiveInteger(input.page, paginationPolicy.firstPage, paginationPolicy.maxPage),
+    limit: queryPositiveInteger(input.limit, paginationPolicy.defaultLimit, paginationPolicy.maxLimit)
+  }
 }

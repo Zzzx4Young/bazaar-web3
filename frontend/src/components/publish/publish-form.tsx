@@ -1,7 +1,7 @@
 // 发布商品表单
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { toast } from 'sonner'
 import { useRouter } from '@/i18n/routing'
@@ -22,7 +22,7 @@ import {
   SelectValue
 } from '@/components/ui/select'
 import { marketplaceCategories } from '@/lib/categories'
-import { publishSchema } from '@/lib/publish-schema'
+import { createPublishSchema, publishSchema } from '@/lib/publish-schema'
 import { useAuthStore } from '@/stores/use-auth-store'
 import {
   BackendError,
@@ -60,6 +60,8 @@ export function PublishForm() {
   const [testnetUnavailable, setTestnetUnavailable] = useState(false)
   const { currencies, loading: currenciesLoading, error: currenciesError, retry } = useCurrencies()
 
+  const schema = useMemo(() => createPublishSchema(locale), [locale])
+
   const {
     register,
     handleSubmit,
@@ -68,7 +70,7 @@ export function PublishForm() {
     setError,
     formState: { errors }
   } = useForm<FormValues>({
-    resolver: zodResolver(publishSchema),
+    resolver: zodResolver(schema),
     defaultValues: {
       category: 'physical',
       saleMode: 'one_off',

@@ -131,7 +131,7 @@ export default function ListingDetailPage({ params }: Props) {
             </div>
             <h1 className="market-heading mt-4 text-3xl leading-tight sm:text-4xl">{item.title}</h1>
             <div className="mt-2 text-xs text-muted-foreground">
-              {tPage('published', { date: formatDate(item.createdAt) })}
+              {tPage('published', { date: formatDate(item.createdAt, locale) })}
             </div>
           </div>
 

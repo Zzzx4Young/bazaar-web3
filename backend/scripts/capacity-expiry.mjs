@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { setInterval, clearInterval } from 'node:timers'
-import { orderExpiryBatchSize, orderExpiryIntervalMs, pendingPaymentAgeMs } from '../dist/orders/order-expiry-policy.js'
+import { orderExpiryBatchSize, orderExpiryIntervalMs, pendingPaymentAgeMs } from '../dist/orders/order-commands.js'
 
 export const capacityExpiryPolicy = Object.freeze({
   orders: orderExpiryBatchSize + 1,

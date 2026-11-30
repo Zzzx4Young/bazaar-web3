@@ -48,3 +48,13 @@ vi.mock('@/i18n/routing', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), refresh: vi.fn() }),
   usePathname: () => '/'
 }))
+
+// Prevent accidental real network requests (e.g. ECONNREFUSED 127.0.0.1:3000) when a test forgets to stub fetch.
+if (typeof globalThis.fetch === 'function') {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      throw new Error(`Unexpected unmocked fetch in test: ${String(input)}`)
+    })
+  )
+}

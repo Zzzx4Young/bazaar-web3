@@ -8,7 +8,7 @@ import { marketplaceCategories } from '@/lib/categories'
 import { useSearchParams } from 'next/navigation'
 import type { FilterState, SortBy } from '@/types'
 import { useBackendListings } from '@/hooks/use-backend-listings'
-import { Pagination } from '@/components/explore/pagination'
+import { RecordPagination } from '@/components/ui/record-pagination'
 import { useTranslations } from 'next-intl'
 import { categoryForType, parseExploreQuery, serializeExploreQuery } from '@/lib/explore-query'
 
@@ -126,9 +126,9 @@ function ExploreContent() {
 
           {!backend.loading && <ItemGrid items={backend.items} />}
           {!backend.loading && backend.total > 0 && (
-            <Pagination
+            <RecordPagination
               page={filter.page}
-              pageSize={filter.pageSize}
+              limit={filter.pageSize}
               total={backend.total}
               onPageChange={(page) => updateFilter({ ...filter, page })}
             />

@@ -40,6 +40,9 @@ jobs:
       - name: Backend full checks
         working-directory: backend
         run: npm run check:backend
+      - name: Ops script unit tests
+        working-directory: backend
+        run: npm run test:ops
       - name: Exact checkout and locked tool provenance
         if: always()
         uses: actions/upload-artifact@v4

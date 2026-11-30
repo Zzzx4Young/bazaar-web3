@@ -278,9 +278,15 @@
     "invalidImages": "Choose up to 8 JPEG, PNG, or WebP images, each no larger than 5 MiB.",
     "signInAgain": "Sign in again before uploading images.",
     "withdrawn": "Listing withdrawn",
+    "republished": "Listing republished",
     "updated": "Listing updated",
     "updateError": "Update failed: {error}",
+    "filterPublished": "Published",
+    "filterWithdrawn": "Withdrawn",
+    "filterAll": "All",
     "empty": "You have no published listings.",
+    "emptyWithdrawn": "You have no withdrawn listings.",
+    "emptyAll": "You have no listings yet.",
     "title": "Listing title",
     "price": "Listing price",
     "description": "Listing description",
@@ -295,7 +301,8 @@
     "repeatable": "Repeatable sale",
     "edit": "Edit",
     "locked": "A one-off listing with an order cannot be edited.",
-    "withdraw": "Withdraw"
+    "withdraw": "Withdraw",
+    "republish": "Republish"
   },
   "profileHeader": {
     "alphaAccount": "Alpha account",
@@ -457,6 +464,7 @@
   },
   "publishUi": {
     "title": "Publish a listing",
+    "hint": "Listing details and digital license notes are saved on the Alpha server. Submit private delivery links only after order payment.",
     "saleModeHint": "Number of sales does not define license rights. Describe what the buyer receives in the license terms.",
     "digitalTerms": "Digital listing details",
     "sellerStatementHint": "These details appear as your statement to buyers. Provide private links or keys during order delivery.",

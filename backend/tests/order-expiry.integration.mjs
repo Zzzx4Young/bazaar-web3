@@ -161,3 +161,18 @@ test('scheduled expiry runs without a manual command and stops cleanly', async (
     stop()
   }
 })
+
+test('pay rejects a pending_payment order past the 30-minute timeout boundary before sweeper runs', async (t) => {
+  const f = await fixture(db)
+  const orderId = await db.market.create(f.buyer, randomUUID(), f.input)
+  const futureMs = Date.now() + 31 * 60 * 1000
+  t.mock.method(Date, 'now', () => futureMs)
+  await assert.rejects(
+    db.market.act(f.buyer, randomUUID(), orderId, 'pay'),
+    { code: 'STATE_CONFLICT' }
+  )
+  assert.equal(await db.client.settlementRecord.count({ where: { orderId, operation: 'payment' } }), 0)
+  const result = await db.market.expirePendingPaymentOrders(new Date(futureMs - 30 * 60 * 1000))
+  assert.ok(result.expired.includes(orderId))
+  assert.equal((await db.client.order.findUniqueOrThrow({ where: { id: orderId } })).status, 'expired')
+})

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { currencyCodes } from '../dist/pricing/currencies.js'
 import { RatesService } from '../dist/pricing/rates.service.js'
-import { rateSnapshotTtlMs } from '../dist/pricing/rates-policy.js'
+import { rateSnapshotTtlMs } from '../dist/pricing/rates.service.js'
 import { sandbox } from './helpers/database.mjs'
 
 // Explicit provider fixtures test persistence/cache behavior, not live Coinbase availability.

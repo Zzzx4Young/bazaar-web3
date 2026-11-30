@@ -22,7 +22,12 @@ import { useVisiblePolling } from '@/hooks/use-visible-polling'
 import { orderRefreshIntervalMs } from '@/lib/refresh-policy'
 import { apiErrorCopy } from '@/lib/api-error-copy'
 import { hasIllustrativeImages } from '@/lib/listing-illustration'
-import { orderActions, type OrderDetail, type SimulatedBalance } from '@/lib/order-api'
+import {
+  isTerminalOrderStatus,
+  orderActions,
+  type OrderDetail,
+  type SimulatedBalance
+} from '@/lib/order-api'
 import {
   transactionActionLabel,
   transactionConsequence,
@@ -59,7 +64,13 @@ export default function OrderDetailPage() {
   const [returnOutcome, setReturnOutcome] = useState<'not_sent' | 'returned' | 'not_required'>(
     'returned'
   )
-  useVisiblePolling(resource.poll, !!auth.view, orderRefreshIntervalMs)
+  useVisiblePolling(
+    resource.poll,
+    !!auth.view &&
+      resource.data?.settlementMode !== 'testnet_escrow' &&
+      !isTerminalOrderStatus(resource.data?.status),
+    orderRefreshIntervalMs
+  )
   useEffect(() => {
     const status = resource.data?.status
     if (!status) return
@@ -77,8 +88,22 @@ export default function OrderDetailPage() {
       </p>
     )
   const order = resource.data
-  if (order.settlementMode === 'testnet_escrow') return <EscrowOrder key={order.id} orderId={order.id} buyerId={order.buyerId} sellerId={order.sellerId} />
-  const actions = orderActions(order, auth.view?.account.id ?? '')
+  if (order.settlementMode === 'testnet_escrow')
+    return (
+      <EscrowOrder
+        key={order.id}
+        orderId={order.id}
+        buyerId={order.buyerId}
+        sellerId={order.sellerId}
+      />
+    )
+  const actionContext = history.data
+    ? {
+        hasPendingRefund: history.data.refunds.items.some((refund) => refund.status === 'pending'),
+        hasCounteroffer: history.data.events.items.some((event) => event.operation === 'counteroffer')
+      }
+    : undefined
+  const actions = orderActions(order, auth.view?.account.id ?? '', actionContext)
   const act = async (action: string) => {
     const body =
       action === 'issue' || action === 'counteroffer'
