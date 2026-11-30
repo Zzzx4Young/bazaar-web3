@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { verifyCapacityReplication } from '../scripts/capacity-replication.mjs'
+import { verifyCapacityReplication } from '../../scripts/capacity-replication.mjs'
 
 const blocked = {
   at: 1000,

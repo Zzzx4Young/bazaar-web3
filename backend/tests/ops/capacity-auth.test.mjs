@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import test from 'node:test'
-import { capacityAuth } from '../scripts/capacity-auth.mjs'
-import { readCapacityPolicy } from '../scripts/capacity-policy.mjs'
-import { sessionMaxAgeSeconds } from '../dist/auth/auth-policy.js'
+import { capacityAuth } from '../../scripts/capacity-auth.mjs'
+import { readCapacityPolicy } from '../../scripts/capacity-policy.mjs'
+import { sessionMaxAgeSeconds } from '../../dist/auth/auth-policy.js'
 
 const digest = value => createHash('sha256').update(value).digest('hex')
 function fixture() {

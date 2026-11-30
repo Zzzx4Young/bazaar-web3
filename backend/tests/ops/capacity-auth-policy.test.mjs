@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { capacityAuthSchedule } from '../scripts/capacity-auth-policy.mjs'
-import { readCapacityPolicy } from '../scripts/capacity-policy.mjs'
-import { loginNameLimit, loginIpLimit, loginWindowSeconds } from '../dist/auth/auth-policy.js'
+import { capacityAuthSchedule } from '../../scripts/capacity-auth-policy.mjs'
+import { readCapacityPolicy } from '../../scripts/capacity-policy.mjs'
+import { loginNameLimit, loginIpLimit, loginWindowSeconds } from '../../dist/auth/auth-policy.js'
 
 test('auth scheduling preserves all1000 owners,100 writes/s, and adds1 login plus1 session per second', () => {
   const policy = readCapacityPolicy({ CAPACITY_SECONDS: '120' })

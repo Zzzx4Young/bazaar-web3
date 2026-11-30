@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { capacityClock } from '../scripts/capacity-clock.mjs'
+import { capacityClock } from '../../scripts/capacity-clock.mjs'
 
 test('capacity clock compares wall time with monotonic elapsed time', () => {
   let wall = 100000, monotonic = 0

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import test from 'node:test'
-import { parseLeaderLease, readLeaseTtl } from '../scripts/ha-auto-dcs.mjs'
+import { parseLeaderLease, readLeaseTtl } from '../../scripts/ha-auto-dcs.mjs'
 
 const encoded = Buffer.from('pg2').toString('base64')
 const leaseId = '7587870992920194875'

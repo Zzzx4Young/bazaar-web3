@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 import test from 'node:test'
-import { recoverOriginalKey } from '../scripts/ha-original-key-recovery.mjs'
+import { recoverOriginalKey } from '../../scripts/ha-original-key-recovery.mjs'
 
 const response = (status, id = 'known-order') => ({ status, value: { orderId: id } })
 test('independent gateway replay recovers only the original order within the shared deadline', async () => {

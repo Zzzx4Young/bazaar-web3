@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readCapacityPolicy } from '../scripts/capacity-policy.mjs'
+import { readCapacityPolicy } from '../../scripts/capacity-policy.mjs'
 
 test('capacity configuration keeps the confirmed load target and validates test controls', () => {
   const baseline = readCapacityPolicy({})

@@ -172,7 +172,7 @@ function accountInput(account, password) {
 
 export async function seedV2Rates(client, { fixtureRates = false } = {}) {
   if (!fixtureRates) return
-  const { rateSnapshotTtlMs } = await import('../dist/pricing/rates-policy.js')
+  const { rateSnapshotTtlMs } = await import('../dist/pricing/rates.service.js')
   const fetchedAt = new Date()
   await client.rateSnapshot.create({ data: {
     provider: 'V2 deterministic stress rates', rates: usdFactors, fetchedAt,

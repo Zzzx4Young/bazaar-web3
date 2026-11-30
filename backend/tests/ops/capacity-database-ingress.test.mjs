@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { capacityDatabaseUrls } from '../scripts/capacity-database-ingress.mjs'
+import { capacityDatabaseUrls } from '../../scripts/capacity-database-ingress.mjs'
 
 const original = new URL('postgresql://runtime:fixture@127.0.0.1:41001/bazaar_test?schema=isolated')
 test('dual ingress gives each API its own fixed endpoint without changing credentials or schema', () => {

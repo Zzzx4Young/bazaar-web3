@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { capacityDatabaseFault } from '../scripts/capacity-database-fault.mjs'
+import { capacityDatabaseFault } from '../../scripts/capacity-database-fault.mjs'
 
 test('write RTO requires a request started after confirmed kill, not a late pre-fault response', () => {
   const fault = capacityDatabaseFault()

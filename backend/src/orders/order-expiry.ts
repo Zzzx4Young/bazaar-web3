@@ -1,8 +1,12 @@
 import { type PrismaClient } from '../generated/prisma/client.js'
-import { OrderCommands, type OrderExpiryCursor } from './order-commands.js'
 import {
-  maxOrderExpiryBatchSize, orderExpiryBatchSize, orderExpiryIntervalMs, pendingPaymentAgeMs
-} from './order-expiry-policy.js'
+  OrderCommands,
+  maxOrderExpiryBatchSize,
+  orderExpiryBatchSize,
+  orderExpiryIntervalMs,
+  pendingPaymentAgeMs,
+  type OrderExpiryCursor
+} from './order-commands.js'
 
 export function startOrderExpiry(
   client: PrismaClient,

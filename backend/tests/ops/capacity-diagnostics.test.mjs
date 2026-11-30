@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import * as diagnosticModule from '../scripts/capacity-diagnostics.mjs'
-import { capacityFailureSamples, capacityHttpError, capacityDiagnosticPolicy } from '../scripts/capacity-diagnostics.mjs'
+import * as diagnosticModule from '../../scripts/capacity-diagnostics.mjs'
+import { capacityFailureSamples, capacityHttpError, capacityDiagnosticPolicy } from '../../scripts/capacity-diagnostics.mjs'
 
 test('request timeline locates backlog and the first slow request by completion second', () => {
   assert.equal(typeof diagnosticModule.capacityRequestTimeline, 'function')

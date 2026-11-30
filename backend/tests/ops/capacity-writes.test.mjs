@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { capacityWrites } from '../scripts/capacity-writes.mjs'
+import { capacityWrites } from '../../scripts/capacity-writes.mjs'
 
 test('write workload replays the original create and cancel keys and rejects a changed result', async () => {
   const calls = []
