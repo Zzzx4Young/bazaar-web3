@@ -348,7 +348,12 @@ export function verifyEpochConsumption(e: EpochTransitionEvent, publicKey: Buffe
     fail()
 }
 
-async function assertTransitionBudget(tx: Transaction, payload: unknown, proofReservation = 0) {
+async function assertTransitionBudget(
+  tx: Transaction,
+  payload: unknown,
+  outstanding: number,
+  proofReservation = 0
+) {
   // PostgreSQL's JSON text includes more whitespace than stable() and therefore
   // conservatively bounds the guard's {payload,row,...} representation too.
   const [existing] = await tx.$queryRaw<{ n: bigint; bytes: bigint }[]>`
@@ -364,7 +369,10 @@ async function assertTransitionBudget(tx: Transaction, payload: unknown, proofRe
       'payload',"payload",'row',to_jsonb(t)::text)::text)::bigint AS bytes FROM t`
   const framing = (existing.n + 1n) * 2n + 256n
   if (
-    existing.n >= 32n ||
+    !Number.isSafeInteger(outstanding) ||
+    outstanding < 0 ||
+    outstanding >= 32 ||
+    existing.n >= 40000n ||
     existing.bytes + candidate.bytes + framing + BigInt(proofReservation) > BigInt(epochChainBytes)
   )
     throw new Error('EPOCH_TRANSITION_BUDGET')
@@ -374,7 +382,8 @@ export async function assertEpochTransitionAdmission(
   tx: Transaction,
   authorization: EpochSignedDocument,
   authorizationHash: string,
-  admittedAt: string
+  admittedAt: string,
+  outstanding: number
 ) {
   // Before burning a nonce, reserve the bounded proof in both JSON copies and
   // their escaping/whitespace. Its exact size is checked again before mutation.
@@ -387,12 +396,17 @@ export async function assertEpochTransitionAdmission(
       admittedAt,
       consumption: null
     },
+    outstanding,
     6 * epochConsumptionProofBytes
   )
 }
 
-export async function assertEpochTransitionEventFits(tx: Transaction, event: EpochTransitionEvent) {
-  await assertTransitionBudget(tx, event)
+export async function assertEpochTransitionEventFits(
+  tx: Transaction,
+  event: EpochTransitionEvent,
+  outstanding: number
+) {
+  await assertTransitionBudget(tx, event, outstanding)
 }
 export async function verifyEpochCheckpointHistory(
   tx: Transaction,
@@ -405,14 +419,14 @@ export async function verifyEpochCheckpointHistory(
   const [budget] = await tx.$queryRaw<{ n: bigint; bytes: bigint }[]>`
     SELECT count(*)::bigint AS n,coalesce(sum(octet_length("payload"::text)),0)::bigint AS bytes
     FROM "WalletLedgerEvent" WHERE "payload"->>'kind'=${epochTransitionKind}`
-  if (budget.n > 32n || budget.bytes > BigInt(epochChainBytes))
+  if (budget.n > 40000n || budget.bytes > BigInt(epochChainBytes))
     throw new Error('EPOCH_TRANSITION_BUDGET')
   const rows = await tx.$queryRaw<
     { operationId: string; phase: string; payload: EpochTransitionEvent; row: string }[]
   >`
     SELECT "operationId","phase","payload",to_jsonb(t)::text AS row FROM "WalletLedgerEvent" t
-    WHERE "payload"->>'kind'=${epochTransitionKind} ORDER BY "operationId" LIMIT 33`
-  if (rows.length > 32 || Buffer.byteLength(stable(rows)) > epochChainBytes) fail()
+    WHERE "payload"->>'kind'=${epochTransitionKind} ORDER BY "operationId" LIMIT 40001`
+  if (rows.length > 40000 || Buffer.byteLength(stable(rows)) > epochChainBytes) fail()
   const publicKey = await epochPublicBytes(o.publicKeyFile, 16384)
   const nonces = new Set<string>(),
     runs = new Set<string>()
@@ -442,6 +456,7 @@ export async function verifyEpochCheckpointHistory(
     (a, b) =>
       a.authorization.payload.acceptedHead.sequence - b.authorization.payload.acceptedHead.sequence
   )
+  if (tail.length > 32) throw new Error('EPOCH_TRANSITION_BUDGET')
   let digest = history.metadataDigest
   let prior = -1
   for (const e of tail) {
@@ -457,4 +472,5 @@ export async function verifyEpochCheckpointHistory(
   }
   if ((await readCheckpointMetadata(tx, 'wallet')).digest !== digest)
     throw new Error('CHECKPOINT_HISTORY_MISMATCH')
+  return { outstanding: tail.length }
 }

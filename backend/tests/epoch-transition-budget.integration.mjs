@@ -1,12 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
-import { randomUUID, sign } from 'node:crypto'
-import { readFile, writeFile, access } from 'node:fs/promises'
+import { randomUUID, sign, createHash } from 'node:crypto'
+import { readFile, writeFile, access, mkdtemp, rm, open } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { epochFixture } from './helpers/epoch-transition.mjs'
 import { stable } from '../dist/web3/chain-observer.js'
-import { readSignedCheckpoint } from '../dist/auth/recovery-authority.js'
+import {
+  readSignedCheckpoint,
+  recoveryDocumentContext,
+  createWitnessCheckpointGuard
+} from '../dist/auth/recovery-authority.js'
+import { captureCheckpointHistory } from '../dist/auth/checkpoint-history.js'
+import { LedgerWitness } from '../dist/auth/ledger-witness.js'
+import { syncBackupDirectory } from '../dist/delivery-files/backup-crypto.js'
 import { LocalRecoveryAuthorizationJournal } from '../dist/auth/recovery-authorization-publication.js'
 import { PublishedRecoveryConsumptionGuard } from '../dist/auth/recovery-consumption-checkpoint.js'
 import {
@@ -16,16 +25,17 @@ import {
   epochTransitionContext
 } from '../dist/auth/epoch-transition.js'
 
-test('epoch budget: reject the 33rd transition before burning its grant or creating pending', async () => {
+test('epoch budget: pre-consumption refusal, then sealed checkpoint reuses the outstanding-event quota without deleting history', async () => {
   const f = await epochFixture()
+  let successorDirectory
   try {
     await f.handler().apply(f.plan)
-    const cp = await readSignedCheckpoint(f.pub.options)
-    async function next() {
+    async function next(checkpoint = f.pub.options, witness = f.witness) {
+      const cp = await readSignedCheckpoint(checkpoint)
       const plan = { ...f.plan, runId: randomUUID(), newEpoch: randomUUID() }
       const grant = await prepareEpochTransitionAuthorization({
-        witness: f.witness,
-        checkpoint: f.pub.options,
+        witness,
+        checkpoint,
         plan,
         configurationVersion: 'C1',
         nonce: randomUUID()
@@ -52,8 +62,8 @@ test('epoch budget: reject the 33rd transition before burning its grant or creat
       return {
         plan,
         handler: createEpochTransitionHandler({
-          witness: f.witness,
-          checkpoint: f.pub.options,
+          witness,
+          checkpoint,
           authorizationFile: f.options.authorizationFile,
           usedDirectory: f.dirs.used,
           configurationVersion: 'C1',
@@ -96,7 +106,84 @@ test('epoch budget: reject the 33rd transition before burning its grant or creat
     assert.equal(events.n, 32)
     assert.equal(pending, false, 'resource rejection must not create commit ambiguity')
     await f.witness.verify()
+    // A custodian verifies the old guarded state under the OWNER snapshot before
+    // signing its successor. This attests an outcome; it never authorizes an effect.
+    successorDirectory = await mkdtemp(join(tmpdir(), 'epoch-successor-'))
+    const checkpoint = {
+      ...f.pub.options,
+      checkpointFile: join(successorDirectory, 'checkpoint.json'),
+      historyFile: join(successorDirectory, 'history.json'),
+      configurationFile: join(successorDirectory, 'configuration.json')
+    }
+    await f.witness.withOwnerRecoverySnapshot(async (digest, tx) => {
+      const head = JSON.parse(await readFile(join(f.dirs.witness, 'head.json'), 'utf8'))
+      assert.equal(head.digest, digest)
+      await f.guard(head, tx)
+      const parent = await readSignedCheckpoint(f.pub.options)
+      const history = JSON.stringify(await captureCheckpointHistory(tx, 'wallet', f.security.id))
+      const payload = {
+        version: 1,
+        kind: 'witness-checkpoint',
+        checkpointId: randomUUID(),
+        environmentId: 'epoch-local',
+        namespace: 'wallet',
+        ledgerId: f.security.id,
+        head,
+        historyHash: createHash('sha256').update(history).digest('hex'),
+        parentCheckpointHash: parent.hash
+      }
+      const document = {
+        payload,
+        signature: sign(
+          null,
+          Buffer.from(recoveryDocumentContext + stable(payload)),
+          f.keys.privateKey
+        ).toString('base64')
+      }
+      for (const [file, value] of [
+        [checkpoint.historyFile, history],
+        [checkpoint.checkpointFile, JSON.stringify(document)],
+        [checkpoint.configurationFile, JSON.stringify(checkpoint)]
+      ]) {
+        const fd = await open(file, 'wx', 0o644)
+        try {
+          await fd.writeFile(value)
+          await fd.sync()
+        } finally {
+          await fd.close()
+        }
+      }
+      await syncBackupDirectory(successorDirectory)
+    })
+    execFileSync('sudo', ['-n', 'chown', '-R', '0:0', successorDirectory])
+    execFileSync('sudo', ['-n', 'chmod', '755', successorDirectory])
+    const successor = new LedgerWitness(
+      f.security.client,
+      f.security.id,
+      f.dirs.witness,
+      'wallet',
+      createWitnessCheckpointGuard(checkpoint)
+    )
+    await successor.verify()
+    const resumed = await next(checkpoint, successor)
+    assert.equal((await resumed.handler.apply(resumed.plan)).epoch, resumed.plan.newEpoch)
+    assert.equal((await f.journal.readReceipts()).length, 33)
+    assert.equal(
+      (await f.security.client.$queryRaw`SELECT count(*)::int AS n FROM "WalletLedgerEvent"`)[0].n,
+      33
+    )
+    await successor.verify()
   } finally {
+    if (successorDirectory) {
+      execFileSync('sudo', [
+        '-n',
+        'chown',
+        '-R',
+        String(process.getuid()) + ':' + String(process.getgid()),
+        successorDirectory
+      ])
+      await rm(successorDirectory, { recursive: true, force: true })
+    }
     await f.close()
   }
 })

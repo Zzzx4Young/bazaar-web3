@@ -28,6 +28,7 @@ import {
   verifyEpochConsumption,
   assertEpochTransitionAdmission,
   assertEpochTransitionEventFits,
+  verifyEpochCheckpointHistory,
   type EpochTransitionPlan,
   type EpochTransitionTarget,
   type EpochTransitionAuthorization,
@@ -270,11 +271,23 @@ export function createEpochTransitionHandler(o: {
               stable(g.beforeHistory)
           )
             fail()
+          if (!o.checkpoint.historyFile || !cp.payload.historyHash)
+            throw new Error('EPOCH_TRANSITION_HISTORY_REQUIRED')
+          const historyBytes = await epochPublicBytes(o.checkpoint.historyFile, 4_000_000)
+          if (sha(historyBytes) !== cp.payload.historyHash) fail()
+          const { outstanding } = await verifyEpochCheckpointHistory(
+            tx,
+            JSON.parse(historyBytes.toString()),
+            o.checkpoint,
+            cp.hash,
+            head
+          )
           await assertEpochTransitionAdmission(
             tx,
             grant.document,
             grant.hash,
-            (o.now ?? (() => new Date()))().toISOString()
+            (o.now ?? (() => new Date()))().toISOString(),
+            outstanding
           )
           await o.checkpointHook?.('before-epoch-consumption', tx)
           const receipt: RecoveryConsumptionReceipt = {
@@ -303,7 +316,7 @@ export function createEpochTransitionHandler(o: {
             admittedAt
           }
           verifyEpochConsumption(event, await epochPublicBytes(o.checkpoint.publicKeyFile, 16384))
-          await assertEpochTransitionEventFits(tx, event)
+          await assertEpochTransitionEventFits(tx, event, outstanding)
           await tx.$executeRaw`UPDATE "WalletLedgerMeta" SET "recoveryEpoch"=${plan.newEpoch}::uuid WHERE "singleton"=true`
           await tx.$executeRaw`INSERT INTO "WalletLedgerEvent" ("operationId","phase","payload")
         VALUES (${g.nonce}::uuid,'committed',${JSON.stringify(event)}::jsonb)`
