@@ -46,7 +46,10 @@ export const apiErrorCatalogs = {
     RESTORE_CONFLICT: 'This state cannot be restored. Refresh and try again.',
     RETRY_EXHAUSTED: 'The action could not be completed. Please try again later.',
     RETRY_PENDING_COMMAND: 'Retry or complete the previous pending action first.',
-    INVALID_CURRENCY_CATALOG: 'The currency list is unavailable. Please try again later.'
+    INVALID_CURRENCY_CATALOG: 'The currency list is unavailable. Please try again later.',
+    WALLET_UNAVAILABLE: 'Wallet authentication is temporarily unavailable. Please try again later.',
+    FILE_LIMIT_REACHED: 'The private file quota or request limit has been reached. Try again later.',
+    FILE_UNAVAILABLE: 'The private file service is unavailable. Please try again later.'
   },
   'zh-CN': {
     UNKNOWN: '操作未完成，请稍后重试。',
@@ -92,6 +95,9 @@ export const apiErrorCatalogs = {
     RESTORE_CONFLICT: '当前状态无法恢复，请刷新后重试。',
     RETRY_EXHAUSTED: '操作暂时无法完成，请稍后重试。',
     RETRY_PENDING_COMMAND: '请先重试或完成上一笔待确认操作。',
-    INVALID_CURRENCY_CATALOG: '币种列表暂不可用，请稍后重试。'
+    INVALID_CURRENCY_CATALOG: '币种列表暂不可用，请稍后重试。',
+    WALLET_UNAVAILABLE: '钱包认证暂不可用，请稍后重试。',
+    FILE_LIMIT_REACHED: '私有文件配额或请求次数已达上限，请稍后重试。',
+    FILE_UNAVAILABLE: '私有文件服务暂不可用，请稍后重试。'
   }
 } as const satisfies Record<'en' | 'zh-CN', Record<ApiErrorCode, string> & Record<string, string>>

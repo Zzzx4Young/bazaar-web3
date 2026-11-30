@@ -44,6 +44,7 @@ export interface OrderHistoryBundle {
   events: Page<OrderEvent>
 }
 export interface OrderSummary {
+  settlementMode?: 'simulated' | 'testnet_escrow'
   id: string
   listingId: string
   buyerId: string

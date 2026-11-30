@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { marketplaceCategories } from './categories'
 import { listingTextPolicy } from './listing-policy'
+import { validTestnetPrice } from './testnet-price'
 
 export function createPublishSchema(locale = 'zh-CN') {
   const isEn = locale === 'en'
@@ -44,12 +45,20 @@ export function createPublishSchema(locale = 'zh-CN') {
       priceCurrency: z
         .string()
         .regex(/^[A-Z]{2,5}$/, isEn ? 'Select a valid currency' : '请选择有效币种'),
+      testnetPriceAmount: z.string().optional(),
       licenseDescription: z.string().optional(),
       contentVersion: z.string().optional()
     })
     .superRefine((data, ctx) => {
       const issue = (path: string, message: string) =>
         ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message })
+      if (
+        data.testnetPriceAmount &&
+        (!validTestnetPrice(data.testnetPriceAmount) ||
+          data.category !== 'digital' ||
+          data.saleMode !== 'one_off')
+      )
+        issue('testnetPriceAmount', 'testnetPriceInvalid')
       if (
         marketplaceCategories.find((category) => category.id === data.primaryCategory)
           ?.itemCategory !== data.category
