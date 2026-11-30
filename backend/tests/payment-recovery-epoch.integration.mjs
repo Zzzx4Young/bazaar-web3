@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { withTestCleanup } from './helpers/owned-database.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -21,7 +22,7 @@ for (const operation of ['close', 'replace']) test(
   { timeout: 120000 }, async () => {
     const root = await mkdtemp(join(tmpdir(), 'bazaar-w05-'))
     const t = await setupPending({ witnessDirectory: root })
-    let r
+    let r, mainError
     try {
       const old = await t.create()
       const challenge = await t.wallets.createLoginChallenge(t.bw.address, '127.0.0.9')
@@ -66,10 +67,13 @@ for (const operation of ['close', 'replace']) test(
       assert.equal((await r.client.order.findUniqueOrThrow({ where: { id: old.orderId } })).status, 'cancelled')
       assert.equal((await r.client.testnetStock.findFirstOrThrow()).state, 'free')
       await t.security.witness.verify()
-    } finally {
-      await r?.close()
-      await t.close()
-      await rm(root, { recursive: true, force: true })
+    } catch (error) { mainError = error }
+    finally {
+      await withTestCleanup(async () => { if (mainError) throw mainError }, [
+        ['restored-resources', async () => r?.close()],
+        ['source-resources', () => t.close()],
+        ['test-root', () => rm(root, { recursive: true, force: true })]
+      ])
     }
   })
 
@@ -77,7 +81,7 @@ test('W05 never-delivered Refunded real restore: independent exit precedes exact
   { timeout: 120000 }, async () => {
     const root = await mkdtemp(join(tmpdir(), 'bazaar-w05-refund-'))
     const t = await setupRefund({ witnessDirectory: root })
-    let r
+    let r, mainError
     try {
       assert.equal(t.order.state, 'Refunded')
       assert.equal(t.order.deliveredAt, '0')
@@ -128,10 +132,13 @@ test('W05 never-delivered Refunded real restore: independent exit precedes exact
       assert.equal(await r.client.refundInventoryTransition.count(), 1)
       assert.deepEqual((await t.exitRows())[0], exit)
       await t.security.witness.verify()
-    } finally {
-      await r?.close()
-      await t.close()
-      await rm(root, { recursive: true, force: true })
+    } catch (error) { mainError = error }
+    finally {
+      await withTestCleanup(async () => { if (mainError) throw mainError }, [
+        ['restored-resources', async () => r?.close()],
+        ['source-resources', () => t.close()],
+        ['test-root', () => rm(root, { recursive: true, force: true })]
+      ])
     }
   })
 
@@ -139,7 +146,7 @@ test('W05 journal real restore: full historical match only; unknown old issuance
   { timeout: 120000 }, async () => {
     const root = await mkdtemp(join(tmpdir(), 'bazaar-w05-authority-'))
     const t = await setupPending({ witnessDirectory: root })
-    let r
+    let r, mainError
     try {
       const old = await t.create()
       r = await restored(t, root)
@@ -177,9 +184,12 @@ test('W05 journal real restore: full historical match only; unknown old issuance
       await assert.rejects(t.journal.prepareReconciliation(record), /WALLET_UNAVAILABLE/)
       await assert.rejects(t.journal.resolve(record, 'invalid', state), /WALLET_UNAVAILABLE/)
       await t.security.witness.verify()
-    } finally {
-      await r?.close()
-      await t.close()
-      await rm(root, { recursive: true, force: true })
+    } catch (error) { mainError = error }
+    finally {
+      await withTestCleanup(async () => { if (mainError) throw mainError }, [
+        ['restored-resources', async () => r?.close()],
+        ['source-resources', () => t.close()],
+        ['test-root', () => rm(root, { recursive: true, force: true })]
+      ])
     }
   })

@@ -10,7 +10,7 @@ import { mkdtemp, mkdir, writeFile, readFile, chmod, rm } from 'node:fs/promises
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { connect, testUrl, sandbox } from './database.mjs'
-import { createOwnedDatabase } from './owned-database.mjs'
+import { withTestCleanup, createOwnedDatabase } from './owned-database.mjs'
 import { isolatedLedger } from './wallet-ledger.mjs'
 import { isolatedPrivateLedger } from './private-ledger.mjs'
 import { PrivateBackupService } from '../../dist/delivery-files/private-backup.js'
@@ -27,20 +27,18 @@ export async function privateCliFixture(t, options = {}) {
   assert.ok(![5432, 55432, 55433].includes(Number(base.port)))
   const root = await mkdtemp(join(tmpdir(), 'pr5-cli-'))
   const cleanup = []
-  t.after(async () => {
-    const errors = []
-    for (const close of cleanup.reverse()) {
-      try { await close() } catch (e) { errors.push(e) }
-    }
-    await rm(root, { recursive: true, force: true })
-    if (errors.length) throw new AggregateError(errors, 'CLI fixture cleanup')
-  })
+  t.after(() => withTestCleanup(async () => {}, [
+    ...cleanup.map((close, index) => [`cli-cleanup-${index}`, close]).reverse(),
+    ['cli-fixture-root', () => rm(root, { recursive: true, force: true })]
+  ]))
   const admin = await connect(base)
   cleanup.push(() => admin.onModuleDestroy())
   const dropWhenIdle = async (capability, database) => {
     for (let attempt = 0; attempt < 40; attempt++) {
       const sessions = await admin.client.$queryRaw`
         SELECT backend_type AS "backendType" FROM pg_stat_activity WHERE datname=${database}`
+      if (sessions.length) console.log(JSON.stringify({ event: 'owned_cli_cleanup_wait',
+        database, attempt, sessions }))
       if (sessions.some((s) => s.backendType !== 'autovacuum worker'))
         throw new Error('Owned CLI database still has fixture or foreign sessions')
       if (!sessions.length) {
@@ -177,6 +175,11 @@ export async function privateCliFixture(t, options = {}) {
   const createRestoreTarget = async (override = {}) => {
     const targetName = 'bazaar_web3_restore_' + randomUUID().replaceAll('-', '')
     const targetOwned = await createOwnedDatabase(admin, targetName)
+    const [created] = await admin.client.$queryRaw`
+      SELECT d.datname AS database,d.oid::text AS oid,d.datdba::text AS owner,
+        c.system_identifier::text AS cluster FROM pg_database d CROSS JOIN pg_control_system() c
+      WHERE d.datname=${targetName}`
+    console.log(JSON.stringify({ event: 'owned_cli_database_created', ...created }))
     cleanup.push(() => dropWhenIdle(targetOwned, targetName))
     const url = new URL(db.url)
     url.pathname = '/' + targetName

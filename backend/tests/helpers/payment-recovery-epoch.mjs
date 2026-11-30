@@ -6,7 +6,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { keccak256, stringToHex } from 'viem'
 import { testnetFixture } from './testnet.mjs'
 import { isolatedPrivateLedger } from './private-ledger.mjs'
-import { createOwnedDatabase } from './owned-database.mjs'
+import { withTestCleanup, createOwnedDatabase } from './owned-database.mjs'
 import { DatabaseService } from '../../dist/database/database.service.js'
 import { hashPassword } from '../../dist/auth/password.js'
 import { PaymentIntentService } from '../../dist/web3/payment-intent.service.js'
@@ -391,6 +391,31 @@ export async function setupRefund(securityOptions = {}, businessUrl) {
 export async function restored(t, root) {
   const p = await isolatedPrivateLedger()
   let target, owned
+  const name = 'bazaar_web3_restore_' + randomUUID().replaceAll('-', '')
+  const dropWhenIdle = async () => {
+    if (!owned) return
+    // Only the captured CREATE capability can drop; keep its cluster/OID/owner
+    // and zero-session checks intact. Waiting grants no authority over sessions.
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const sessions = await t.security.client.$queryRaw`
+        SELECT backend_type AS "backendType" FROM pg_stat_activity WHERE datname=${name}`
+      if (sessions.some(s => s.backendType !== 'autovacuum worker'))
+        throw new Error('Owned W05 restore still has client or foreign sessions')
+      if (!sessions.length) {
+        try { return await owned.drop() }
+        catch (error) {
+          if (error.message !== 'Owned database still has sessions; disconnect fixture clients first') throw error
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 250))
+    }
+    throw new Error('Owned W05 restore did not become idle; left intact')
+  }
+  const cleanup = () => [
+    ['restore-client', async () => target?.onModuleDestroy()],
+    ['owned-restore-database', dropWhenIdle],
+    ['private-ledger', () => p.close()]
+  ]
   try {
     await mkdir(join(root, 'backup'), { mode: 0o700 })
     await mkdir(join(root, 'source'), { mode: 0o700 })
@@ -399,8 +424,12 @@ export async function restored(t, root) {
     const backup = new PrivateBackupService(t.db.client, t.db.url, store, p.ledger,
       randomBytes(32), join(root, 'backup'))
     const manifest = await backup.create()
-    const name = 'bazaar_web3_restore_' + randomUUID().replaceAll('-', '')
     owned = await createOwnedDatabase(t.db, name)
+    const [created] = await t.security.client.$queryRaw`
+      SELECT d.datname AS database,d.oid::text AS oid,d.datdba::text AS owner,
+        c.system_identifier::text AS cluster FROM pg_database d CROSS JOIN pg_control_system() c
+      WHERE d.datname=${name}`
+    console.log(JSON.stringify({ event: 'owned_w05_database_created', ...created }))
     const url = new URL(t.db.url)
     url.pathname = '/' + name
     target = new DatabaseService(url.toString())
@@ -414,15 +443,9 @@ export async function restored(t, root) {
       where: { singleton: true } })).status, 'isolated')
     await t.security.witness.verify()
     await p.ledger.verify()
-    return { client: target.client, recovery, async close() {
-      await target.onModuleDestroy()
-      await owned.drop()
-      await p.close()
-    } }
+    return { client: target.client, recovery,
+      close: () => withTestCleanup(async () => {}, cleanup()) }
   } catch (e) {
-    await target?.onModuleDestroy()
-    await owned?.drop()
-    await p.close()
-    throw e
+    return withTestCleanup(async () => { throw e }, cleanup())
   }
 }
