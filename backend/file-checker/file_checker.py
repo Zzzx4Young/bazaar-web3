@@ -142,14 +142,14 @@ def check_zip(path, scan_member=None):
                 member_hash = hashlib.sha256()
                 # Every compressed byte is read; decompressed output is capped per step.
                 while left:
-                    chunk = source.read(min(65536, left))
+                    chunk = source.read(min(1048576, left))
                     require(chunk, 'ZIP_TRUNCATED')
                     left -= len(chunk)
                     actual_input += len(chunk)
                     pending = chunk
                     while pending:
                         if decoder:
-                            out = decoder.decompress(pending, 65536)
+                            out = decoder.decompress(pending, 1048576)
                             pending = decoder.unconsumed_tail
                         else:
                             out, pending = pending, b''
@@ -159,12 +159,12 @@ def check_zip(path, scan_member=None):
                         member_hash.update(out)
                         if len(prefix) < 512:
                             prefix.extend(out[:512-len(prefix)])
+                            require(not archive_magic(prefix), 'ZIP_NESTED')
                         require(actual_output <= MAX_ENTRY and total <= MAX_TOTAL, 'ZIP_SIZE')
                         require(actual_input != 0 or actual_output == 0, 'ZIP_RATIO')
                         # Use consumed compressed bytes, excluding any read-ahead still buffered.
                         consumed = actual_input - len(pending) - (len(decoder.unused_data) if decoder else 0)
                         require(actual_output == 0 or consumed > 0 and actual_output <= consumed * MAX_RATIO, 'ZIP_RATIO')
-                        require(not archive_magic(prefix), 'ZIP_NESTED')
                         if member is not None:
                             member.write(out)
                 if decoder:
@@ -330,7 +330,7 @@ def main():
             antivirus = malware(path)
         digest = hashlib.sha256()
         with open(path, 'rb') as source:
-            for chunk in iter(lambda: source.read(65536), b''):
+            for chunk in iter(lambda: source.read(1048576), b''):
                 digest.update(chunk)
         report = {'status': 'clean', 'reason': 'CHECKS_PASSED', 'bytes': size, 'sha256': digest.hexdigest(),
                   'contentType': mime, 'structural': True, 'malware': antivirus}

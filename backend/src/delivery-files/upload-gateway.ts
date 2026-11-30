@@ -11,6 +11,20 @@ export function createPrivateUploadGateway(
   downloads?: DownloadService
 ) {
   const attempts = new Map<string, { until: number; count: number }>()
+  const downloadAttempts = new Map<string, { until: number; count: number }>()
+  const consumeRate = (
+    bucket: Map<string, { until: number; count: number }>,
+    ip: string,
+    limit: number
+  ) => {
+    const now = Date.now()
+    for (const [address, row] of bucket) if (row.until <= now) bucket.delete(address)
+    const record = bucket.get(ip) ?? { until: now + 60000, count: 0 }
+    if (record.count >= limit || (!bucket.has(ip) && bucket.size >= 1024)) return false
+    record.count++
+    bucket.set(ip, record)
+    return true
+  }
   const server = createServer(async (request, response) => {
     const requestId = randomUUID()
     response.setHeader('Cache-Control', 'no-store')
@@ -34,6 +48,10 @@ export function createPrivateUploadGateway(
       const match = request.url.match(/^\/downloads\/([0-9a-f-]{36})\?token=([A-Za-z0-9_-]{43})$/)
       if (!match) {
         send(403, 'FORBIDDEN')
+        return
+      }
+      if (!consumeRate(downloadAttempts, request.socket.remoteAddress ?? 'unknown', 60)) {
+        send(429, 'RATE_LIMITED')
         return
       }
       try {
@@ -77,16 +95,10 @@ export function createPrivateUploadGateway(
       send(405, 'INVALID_INPUT')
       return
     }
-    const ip = request.socket.remoteAddress ?? 'unknown',
-      now = Date.now()
-    for (const [address, row] of attempts) if (row.until <= now) attempts.delete(address)
-    const record = attempts.get(ip) ?? { until: now + 60000, count: 0 }
-    if (record.count >= 30 || (!attempts.has(ip) && attempts.size >= 1024)) {
+    if (!consumeRate(attempts, request.socket.remoteAddress ?? 'unknown', 30)) {
       send(429, 'RATE_LIMITED')
       return
     }
-    record.count++
-    attempts.set(ip, record)
     const token = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1]
     const contentType = request.headers['content-type']
     if (!token || !contentType) {

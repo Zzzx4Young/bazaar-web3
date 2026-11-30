@@ -97,7 +97,8 @@ function EscrowOrderContent({
     [waiting, setWaiting] = useState(false),
     [accept, setAccept] = useState(false),
     [hash, setHash] = useState('')
-  useVisiblePolling(delivery.poll, !!account, orderRefreshIntervalMs)
+  const terminal = delivery.data?.state === 'Released' || delivery.data?.state === 'Refunded'
+  useVisiblePolling(delivery.poll, !!account && !terminal, orderRefreshIntervalMs)
   const [targetState, setTargetState] = useState('')
   const [grant, setGrant] = useState<{ url: string; expiresAt: string } | null>(null)
   const inFlight = useRef(false)

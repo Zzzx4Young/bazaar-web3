@@ -311,3 +311,46 @@ test('real proxy failures and application errors preserve the parser contract an
   expect(apiErrorCopy(appError, 'zh-CN')).not.toContain(appId)
   expect(JSON.stringify(logs)).not.toContain('STATE_CONFLICT')
 })
+
+test('client-aborted requests return 499 ABORTED instead of logging a 502 upstream outage', async () => {
+  const controller = new AbortController()
+  const logs: unknown[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url, options) => {
+      controller.abort()
+      throw options?.signal?.reason ?? new DOMException('Aborted', 'AbortError')
+    })
+  )
+  const response = await proxyApiRequest(
+    new Request('http://front/api/web3/config', { signal: controller.signal }),
+    'http://upstream',
+    (entry) => logs.push(entry)
+  )
+  expect(response.status).toBe(499)
+  expect(logs[0]).toMatchObject({
+    status: 499,
+    statusSource: 'proxy',
+    failure: { class: 'AbortError', codes: ['ABORT_ERR'] }
+  })
+  expect(await response.json()).toMatchObject({ code: 'ABORTED', retryable: false })
+})
+
+test('204 null-body upstream responses succeed even if a non-null empty stream is attached', async () => {
+  const cancel = vi.fn(async () => {})
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({
+      status: 204,
+      headers: new Headers({ 'x-application-request-id': '12345678-1234-4234-8234-123456789abc' }),
+      body: { cancel }
+    }))
+  )
+  const response = await proxyApiRequest(
+    new Request('http://front/api/auth/logout', { method: 'POST' }),
+    'http://upstream',
+    () => {}
+  )
+  expect(response.status).toBe(204)
+  expect(cancel).toHaveBeenCalledTimes(1)
+})

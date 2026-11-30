@@ -5,6 +5,20 @@ import { Button } from '@/components/ui/button'
 import { authenticatedPost } from '@/lib/authenticated-api'
 import { useAuthStore } from '@/stores/use-auth-store'
 import { apiErrorCopy } from '@/lib/api-error-copy'
+const fallbackMimeByExtension: Record<string, string> = {
+  '.zip': 'application/zip',
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg'
+}
+
+function resolveFileContentType(f: File): string {
+  if (f.type) return f.type
+  const ext = f.name.toLowerCase().match(/\.[a-z0-9]+$/)?.[0] ?? ''
+  return fallbackMimeByExtension[ext] ?? ''
+}
+
 export function PrivateFileUpload({
   orderId,
   purpose,
@@ -19,6 +33,7 @@ export function PrivateFileUpload({
     id = useId()
   const [upload, setUpload] = useState(''),
     [status, setStatus] = useState(''),
+    [hasFile, setHasFile] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const file = useRef<File | null>(null),
@@ -46,7 +61,13 @@ export function PrivateFileUpload({
           status?: string
         }>(
           '/web3/private-files/upload-intents',
-          { orderId, purpose, filename: f.name, contentType: f.type, byteSize: f.size },
+          {
+            orderId,
+            purpose,
+            filename: f.name,
+            contentType: resolveFileContentType(f),
+            byteSize: f.size
+          },
           key.current
         )
         guard()
@@ -90,7 +111,9 @@ export function PrivateFileUpload({
         accept=".pdf,.png,.jpg,.jpeg,.zip"
         onChange={(e) => {
           accepted.current = false
-          file.current = e.target.files?.[0] ?? null
+          const chosen = e.target.files?.[0] ?? null
+          file.current = chosen
+          setHasFile(!!chosen)
           key.current = crypto.randomUUID()
           setUpload('')
           setStatus('')
@@ -98,7 +121,9 @@ export function PrivateFileUpload({
         }}
       />
       <div className="flex flex-wrap gap-2">
-        <Button onClick={() => act()}>{t('upload')}</Button>
+        <Button disabled={!hasFile} onClick={() => act()}>
+          {t('upload')}
+        </Button>
         <Button disabled={!upload} variant="outline" onClick={() => act(true)}>
           {t('check')}
         </Button>
