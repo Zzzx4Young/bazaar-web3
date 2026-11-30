@@ -582,10 +582,28 @@ node scripts/initialize-ledger-witness.mjs --confirm-empty-independent-ledger
 node scripts/run-private-retention.mjs --once
 node scripts/backup-web3-state.mjs --create
 node scripts/backup-web3-state.mjs --expire
+# 未配置签名检查点的隔离测试路径；受保护恢复须使用下述 prepare/complete 协议
 node scripts/restore-web3-state.mjs --confirm-isolated-restore BACKUP_UUID
 ```
 
 备份使用 PostgreSQL 原生 exported snapshot 与不可变对象清单；逐对象核对字节数/摘要，AES-256-GCM 加密数据库、对象和清单，独立账本提交成功后才成为可用恢复点。每份为独立全量，创建起14天到期，不随恢复续期。备份调度器每日运行 create/expire 并监控失败仍是部署前置条件；“已有命令”不代表24小时RPO已经成立。原生 pg 工具需预先安装；当前路径在本地回环 PostgreSQL 验证，远程 TLS/客户端证书参数须另行接入核验，不应用于未经核验的远程数据库。
+
+配置签名钱包检查点时，旧 `--confirm-isolated-restore` 入口拒绝执行。
+受控恢复分两阶段：先执行 `--prepare-authorized-restore BACKUP_UUID PLAN_FILE UNSIGNED_FILE`，
+完成耗时恢复后，由保管身份审核并对原计划签发最长300秒、一次性、专用于epoch过渡的授权；
+再执行 `--complete-authorized-restore RUN_UUID PLAN_FILE GRANT_FILE`。
+`WEB3_EPOCH_RESTORE_CONFIG_FILE` 是恢复身份可读的受保护配置文件，绑定环境、配置版本、run、检查点及本地消费目录；
+它不包含保管私钥。消费证明通过可信监督进程预先连接的继承fd3取得，保管进程以不同UID运行，
+只消费一次并返回签名证明；恢复进程不得自行读取保管配置或私钥。
+`authorized-restore-custodian.mjs` 的 `--sign` 和 `--consume-proof` 是监督进程的私有管道协议，
+其stdout不得接入普通日志。当前只有本地测试监督器，尚未提供生产supervisor/service配置，
+不能只复制命令而绕过进程身份、固定公钥、文件权限及fd3来源检查。
+
+已提交过渡的同run重试恢复原epoch和业务投影，不再消费授权；尚未提交但消费结果不明时保持隔离，
+不得重新签一份授权掩盖pending。需要按可信检查点和实际事务结果进行受控恢复。
+历史证据/交付引用缺口可以在隔离状态显式执行
+`node scripts/restore-web3-state.mjs --reconcile-references RUN_UUID`，
+只补齐能够由已提交不可变业务记录证明的引用；不能补造旧备份丢失的历史，也不会开放服务。
 
 恢复必须停止原业务写入者，使用全新 `bazaar_web3_restore_<随机十六进制>` 数据库及独立私有桶，不覆盖业务库，也不连接失效源库。命令只恢复至 isolated，不能开放。它作废旧会话、未用身份挑战及旧下载 epoch，应用最新独立删除记录与钱包永久归属，缺失依据列入 missing；链上补扫不能补造私有文件、证据或未入链签发。
 

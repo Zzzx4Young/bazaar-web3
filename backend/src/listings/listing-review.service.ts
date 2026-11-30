@@ -135,7 +135,12 @@ export class ListingReviewService {
         }
       })
       const orders = await tx.order.findMany({
-        where: { listingId: id, settlementMode: 'simulated', status: { in: openStatuses }, transactionPausedAt: null },
+        where: {
+          listingId: id,
+          settlementMode: 'simulated',
+          status: { in: openStatuses },
+          transactionPausedAt: null
+        },
         select: { id: true, status: true }
       })
       if (orders.length > 0) {
@@ -192,7 +197,11 @@ export class ListingReviewService {
   async sourceResponse(actor: ReviewActor, rawId: string, body: unknown) {
     if (actor.role !== 'participant') throw new DomainError('FORBIDDEN')
     const id = idInput(rawId)
-    const input = objectInput(body, ['explanation', 'sourceUrl', 'creationProcess'], ['explanation'])
+    const input = objectInput(
+      body,
+      ['explanation', 'sourceUrl', 'creationProcess'],
+      ['explanation']
+    )
     const explanation = textInput(input.explanation, 2000)
     const sourceUrl = input.sourceUrl === undefined ? null : publicSourceUrl(input.sourceUrl)
     const creationProcess =
@@ -313,7 +322,12 @@ export class ListingReviewService {
       })
       if (next === 'clear') {
         const orders = await tx.order.findMany({
-          where: { listingId: id, settlementMode: 'simulated', status: { in: openStatuses }, transactionPausedAt: { not: null } },
+          where: {
+            listingId: id,
+            settlementMode: 'simulated',
+            status: { in: openStatuses },
+            transactionPausedAt: { not: null }
+          },
           select: { id: true, status: true }
         })
         if (orders.length > 0) {
@@ -342,8 +356,7 @@ export class ListingReviewService {
     const id = idInput(rawId)
     const listing = await this.client.listing.findUnique({ where: { id } })
     if (!listing) throw new DomainError('NOT_FOUND')
-    if (actor.role !== 'admin' && actor.id !== listing.sellerId)
-      throw new DomainError('FORBIDDEN')
+    if (actor.role !== 'admin' && actor.id !== listing.sellerId) throw new DomainError('FORBIDDEN')
     const events = await this.client.listingReviewEvent.findMany({
       where: { listingId: id },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
