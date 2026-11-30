@@ -20,7 +20,7 @@ import { publishWitnessCheckpoint } from '../../dist/auth/checkpoint-publisher.j
 import { enrollPublication } from '../../dist/auth/publication-enrollment.js'
 import { stable } from '../../dist/web3/chain-observer.js'
 
-export async function privateCliFixture(t) {
+export async function privateCliFixture(t, options = {}) {
   const base = testUrl()
   // Explicit test endpoint; never inherit development credentials or .env.
   assert.equal(base.hostname, '127.0.0.1')
@@ -60,14 +60,20 @@ export async function privateCliFixture(t) {
   cleanup.push(() => dropWhenIdle(owned, name))
   const business = new URL(base)
   business.pathname = '/' + name
-  const db = await sandbox(business)
-  cleanup.push(() => db.close())
   const walletRoot = join(root, 'wallet')
   await mkdir(walletRoot, { mode: 0o700 })
-  const wallet = await isolatedLedger({ witnessDirectory: walletRoot })
-  cleanup.push(() => wallet.close())
-  const walletAccount = await db.client.account.create({ data: { loginName: randomUUID(), displayName: 'CLI wallet fixture' } })
-  await wallet.witness.run((tx) => tx.$executeRaw`INSERT INTO "WalletLedgerAccount" ("accountId", "chainId") VALUES (${walletAccount.id}::uuid,11155111)`)
+  // W05 factories can seed an actual original order in an independently owned
+  // business DB; service-only fixtures normally share a cluster/database.
+  const seed = options.seed ? await options.seed({ witnessDirectory: walletRoot }, business) : null
+  const db = seed?.db ?? await sandbox(business)
+  if (seed) cleanup.push(() => seed.close())
+  else cleanup.push(() => db.close())
+  const wallet = seed?.security ?? await isolatedLedger({ witnessDirectory: walletRoot })
+  if (!seed) {
+    cleanup.push(() => wallet.close())
+    const walletAccount = await db.client.account.create({ data: { loginName: randomUUID(), displayName: 'CLI wallet fixture' } })
+    await wallet.witness.run((tx) => tx.$executeRaw`INSERT INTO "WalletLedgerAccount" ("accountId", "chainId") VALUES (${walletAccount.id}::uuid,11155111)`)
+  }
   const p = await isolatedPrivateLedger()
   cleanup.push(() => p.close())
   const role = 'cli_private_' + randomBytes(8).toString('hex')
@@ -132,10 +138,11 @@ export async function privateCliFixture(t) {
   }
   const [identity] = await admin.client.$queryRaw`SELECT system_identifier::text AS cluster FROM pg_control_system()`
   console.log(JSON.stringify({ event: 'cli_fixture', cluster: identity.cluster, port: base.port, business: name, businessSchema: db.schema, walletSchema: wallet.url.searchParams.get('schema'), privateSchema: schema, walletLedgerId: wallet.id, privateLedgerId: p.id, uid: process.getuid(), privateRole: role, configNames: Object.keys(env).filter((k) => k.endsWith('_FILE')) }))
-  const start = (script, args = [], override = {}) => {
+  const start = (script, args = [], override = {}, transport) => {
     const childEnv = { ...env, ...override }
     for (const k of Object.keys(childEnv)) if (childEnv[k] === undefined) delete childEnv[k]
-    const child = spawn(process.execPath, ['scripts/' + script, ...args], { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(process.execPath, ['scripts/' + script, ...args], { env: childEnv, stdio: transport ? ['ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'] })
+    transport?.(child)
     let output = ''
     child.stdout.on('data', (b) => { output += b })
     child.stderr.on('data', (b) => { output += b })
@@ -167,7 +174,7 @@ export async function privateCliFixture(t) {
   await mkdir(objects, { mode: 0o700 })
   const backupKey = randomBytes(32)
   const backup = new PrivateBackupService(db.client, db.url, new LocalPrivateObjectStore(objects), p.ledger, backupKey, backupRoot)
-  const restore = async (id, override = {}) => {
+  const createRestoreTarget = async (override = {}) => {
     const targetName = 'bazaar_web3_restore_' + randomUUID().replaceAll('-', '')
     const targetOwned = await createOwnedDatabase(admin, targetName)
     cleanup.push(() => dropWhenIdle(targetOwned, targetName))
@@ -184,12 +191,16 @@ export async function privateCliFixture(t) {
       WEB3_SECURITY_LEDGER_OWNER_URL_FILE: env.WEB3_SECURITY_LEDGER_URL_FILE,
       ...override
     }
+    return { target, url, recoveryEnv }
+  }
+  const restore = async (id, override = {}) => {
+    const { target, url, recoveryEnv } = await createRestoreTarget(override)
     const proc = start('restore-web3-state.mjs', ['--confirm-isolated-restore', id], recoveryEnv)
     const timer = setTimeout(() => proc.child.kill('SIGTERM'), 45000)
     try { return { ...(await proc.done), target, url, recoveryEnv } } finally { clearTimeout(timer) }
   }
   // Custodian-owned real Ed25519 signatures and native runtime trust checks.
-  const checkpoints = async ({ publication = false } = {}) => {
+  const checkpoints = async ({ publication = false, paired = false } = {}) => {
     if (publication && !(await p.ledger.records()).length)
       await p.ledger.append('review', randomUUID(), { fixture: 'CLI publication enrollment seed' })
     const trust = await mkdtemp(join(tmpdir(), 'pr5-cli-trust-'))
@@ -207,6 +218,13 @@ export async function privateCliFixture(t) {
     const privatePin = await publishWitnessCheckpoint({ witness: p.ledger.witness, environmentId, publicDirectory: trust, publicKeyFile: pin, privateKeyFile: signer, label: 'private' })
     env.WEB3_SECURITY_CHECKPOINT_CONFIG_FILE = walletPin.options.configurationFile
     lifecycleInput.checkpointConfigFile = privatePin.options.configurationFile
+    if (paired) {
+      const configuration = JSON.parse(await readFile(walletPin.options.configurationFile, 'utf8'))
+      await writeFile(walletPin.options.configurationFile, JSON.stringify({
+        ...configuration, pairedPrivateConfigurationFile: privatePin.options.configurationFile
+      }), { mode: 0o644 })
+      walletPin.options.pairedPrivateConfigurationFile = privatePin.options.configurationFile
+    }
     if (publication) {
       for (const [client, ledgerId, namespace, sourceDirectory, checkpoint, candidate] of [
         [wallet.client, wallet.id, 'wallet', walletRoot, walletPin.options, 'wallet-published'],
@@ -226,7 +244,16 @@ export async function privateCliFixture(t) {
     }
     await put('lifecycle.json', lifecycleInput)
     execFileSync('sudo', ['-n', 'chown', '-R', '0:0', trust])
-    return { trust, walletPin, privatePin }
+    return {
+      trust, walletPin, privatePin,
+      // Synthetic custodian material stays in this test fixture; the CLI is
+      // never given a grant-signing callback or a key chosen by the grant.
+      privateKeyFile: signer,
+      signDocument: (payload, context) => ({
+        payload,
+        signature: sign(null, Buffer.from(context + stable(payload)), pair.privateKey).toString('base64')
+      })
+    }
   }
-  return { root, db, wallet, p, admin, env, key, origin, bytes, objectReads: () => objectReads, put, start, gateway, backup, restore, checkpoints, lifecycleInput, fileInput, LedgerWitness, readFile }
+  return { registerCleanup: (close) => cleanup.push(close), root, db, wallet, seed, p, admin, env, key, origin, bytes, objectReads: () => objectReads, put, start, gateway, backup, restore, createRestoreTarget, checkpoints, lifecycleInput, fileInput, LedgerWitness, readFile }
 }

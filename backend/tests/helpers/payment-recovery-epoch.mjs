@@ -20,8 +20,8 @@ import { PrivateRecoveryService } from '../../dist/delivery-files/private-recove
 import { LocalPrivateObjectStore } from '../../dist/delivery-files/object-store.js'
 const h = n => '0x' + n.toString(16).padStart(64, '0')
 const id = (kind, value) => keccak256(stringToHex('bazaar:' + kind + ':' + value))
-export async function setupPending(securityOptions) {
-  const t = await testnetFixture({}, securityOptions)
+export async function setupPending(securityOptions, businessUrl) {
+  const t = await testnetFixture({}, securityOptions, businessUrl)
   await t.bind()
   await t.confirm()
   await t.price('1.000001')
@@ -113,13 +113,13 @@ export async function setupPending(securityOptions) {
   }
 }
 
-export async function setupRefund(securityOptions = {}) {
+export async function setupRefund(securityOptions = {}, businessUrl) {
   assert.equal(
     typeof implementation.RefundRecoveryService,
     'function',
     'T08-R recovery service required'
   )
-  const t = await testnetFixture({}, securityOptions)
+  const t = await testnetFixture({}, securityOptions, businessUrl)
   try {
     await t.bind()
     await t.confirm()

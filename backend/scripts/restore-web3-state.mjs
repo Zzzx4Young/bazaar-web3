@@ -11,9 +11,13 @@ import { DatabaseService } from '../dist/database/database.service.js'
 import { DualChainObserver } from '../dist/web3/chain-observer.js'
 import { protectedText } from '../dist/delivery-files/lifecycle-config.js'
 import { lifecycleRuntime, backupKey } from './private-lifecycle-runtime.mjs'
+const authorized = ['--prepare-authorized-restore', '--complete-authorized-restore'].includes(
+  process.argv[2]
+)
 if (
-  process.argv.length !== 4 ||
-  !['--confirm-isolated-restore', '--reconcile-references'].includes(process.argv[2]) ||
+  process.argv.length !== (authorized ? 6 : 4) ||
+  (!authorized &&
+    !['--confirm-isolated-restore', '--reconcile-references'].includes(process.argv[2])) ||
   !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(process.argv[3]) ||
   !process.env.PRIVATE_RESTORE_DATABASE_URL_FILE ||
   !process.env.PRIVATE_RESTORE_FILE_CONFIG_FILE ||
@@ -49,13 +53,40 @@ try {
     process.env.PRIVATE_BACKUP_DIRECTORY
   )
   const witness = requireLedgerWitness(security.client, r.config.web3)
+  if (process.argv[2] === '--confirm-isolated-restore' && r.config.web3.securityCheckpoint)
+    throw new Error('AUTHORIZED_RESTORE_REQUIRED_USE_PREPARE_COMPLETE')
   const recovery = new PrivateRecoveryService(
     backup,
     witness,
     r.config.web3,
     new DualChainObserver(r.config.web3, r.config.web3.chainDeployment)
   )
-  if (process.argv[2] === '--reconcile-references') {
+  if (authorized) {
+    try {
+      const { runAuthorizedRestore } = await import('./authorized-restore-runtime.mjs')
+      await runAuthorizedRestore({
+        operation: process.argv[2],
+        id: process.argv[3],
+        planFile: process.argv[4],
+        materialFile: process.argv[5],
+        runtime: r,
+        backup,
+        recovery,
+        witness,
+        target,
+        targetUrl,
+        store: new GaragePrivateObjectStore(fileConfig.store)
+      })
+    } catch (error) {
+      // Grant/signature/parser errors must not disclose signed documents or
+      // owner credentials. Preserve only bounded protocol status codes.
+      const code = /^[A-Z][A-Z0-9_]{1,100}$/.test(error.message)
+        ? error.message
+        : 'AUTHORIZED_RESTORE_FAILED'
+      process.stderr.write(code + '\n')
+      process.exitCode = 1
+    }
+  } else if (process.argv[2] === '--reconcile-references') {
     if (
       !/^\/bazaar_web3_restore_[a-f0-9]{16,40}$/.test(targetUrl.pathname) ||
       targetUrl.pathname === r.sourceUrl.pathname
@@ -76,12 +107,14 @@ try {
     // Owner-requested recovery action only. Never automatically excuse an old
     // independent fact missing from the restored business database.
     const result = await recovery.reconcileReferences(target.client)
-    console.log(JSON.stringify({
-      runId: gate.runId,
-      status: 'references-reconciled',
-      ...result,
-      applicationOpened: false
-    }))
+    console.log(
+      JSON.stringify({
+        runId: gate.runId,
+        status: 'references-reconciled',
+        ...result,
+        applicationOpened: false
+      })
+    )
   } else {
     const result = await recovery.restoreIsolated(
       process.argv[3],

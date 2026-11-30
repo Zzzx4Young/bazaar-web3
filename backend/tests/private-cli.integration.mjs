@@ -5,6 +5,7 @@ import { randomUUID, createHmac, createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fixture } from './helpers/database.mjs'
+import { authorizedCliFixture } from './helpers/authorized-cli.mjs'
 import { privateCliFixture } from './helpers/private-cli.mjs'
 
 async function rejectStartup(f, override, pattern) {
@@ -74,10 +75,11 @@ test('W03 actual gateway respects stored controlled profile and publication open
 })
 
 test('W04 actual restore validates real signed wallet checkpoint before modifying target', async (t) => {
-  const f = await privateCliFixture(t)
-  const backup = await f.backup.create()
-  const pins = await f.checkpoints()
-  const good = await f.restore(backup.id)
+  const f = await authorizedCliFixture(t)
+  const backup = f.backup, pins = f.pins
+  assert.equal((await f.prepare()).code, 0)
+  await f.signGrant()
+  const good = { ...(await f.complete()), target: f.restored.target }
   assert.equal(good.code, 0, good.output)
   assert.equal((await good.target.client.privateRecoveryState.findUniqueOrThrow({ where: { singleton: true } })).status, 'isolated')
   await new f.LedgerWitness(f.wallet.client, f.wallet.id, f.env.WEB3_SECURITY_WITNESS_DIR).verify()
@@ -87,16 +89,15 @@ test('W04 actual restore validates real signed wallet checkpoint before modifyin
   execFileSync('sudo', ['-n', 'sh', '-c', 'printf "%s" "$1" > "$2"', 'sh', JSON.stringify({ ...pins.walletPin.document, signature: 'A'.repeat(88) }), pins.walletPin.options.checkpointFile])
   const rejected = await f.restore(backup.id)
   assert.equal(rejected.code, 1, rejected.output)
-  assert.match(rejected.output, /WALLET_UNAVAILABLE/)
+  assert.match(rejected.output, /AUTHORIZED_RESTORE_REQUIRED_USE_PREPARE_COMPLETE/)
   const [tables] = await rejected.target.client.$queryRaw`SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema=${f.db.schema}`
   assert.equal(tables.n, 0)
   assert.equal(await readFile(join(f.env.WEB3_SECURITY_WITNESS_DIR, 'head.json'), 'utf8'), before)
 })
 
 test('W04 actual restore rejects a corrupt wallet checkpoint before touching the fresh target', async (t) => {
-  const f = await privateCliFixture(t)
-  const backup = await f.backup.create()
-  const pins = await f.checkpoints()
+  const f = await authorizedCliFixture(t)
+  const pins = f.pins
   const before = await readFile(join(f.env.WEB3_SECURITY_WITNESS_DIR, 'head.json'), 'utf8')
   const [epoch] = await f.wallet.client.$queryRaw`SELECT "recoveryEpoch" FROM "WalletLedgerMeta"`
   const { execFileSync } = await import('node:child_process')
@@ -105,9 +106,9 @@ test('W04 actual restore rejects a corrupt wallet checkpoint before touching the
   execFileSync('sudo', ['-n', 'sh', '-c', 'printf "%s" "$1" > "$2"', 'sh', JSON.stringify({
     ...pins.walletPin.document, signature: signature.toString('base64')
   }), pins.walletPin.options.checkpointFile])
-  const rejected = await f.restore(backup.id)
+  const rejected = { ...(await f.prepare()), target: f.restored.target }
   assert.equal(rejected.code, 1, rejected.output)
-  assert.match(rejected.output, /WALLET_UNAVAILABLE/)
+  assert.match(rejected.output, /INVALID_RECOVERY_SIGNATURE/)
   const [tables] = await rejected.target.client.$queryRaw`SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema=${f.db.schema}`
   assert.equal(tables.n, 0, 'invalid wallet authority must fail before pg_restore')
   assert.equal(await readFile(join(f.env.WEB3_SECURITY_WITNESS_DIR, 'head.json'), 'utf8'), before)
@@ -116,11 +117,11 @@ test('W04 actual restore rejects a corrupt wallet checkpoint before touching the
 })
 
 test('W04 actual restore supports enrolled publication ledger and keeps writes witnessed', async (t) => {
-  const f = await privateCliFixture(t)
-  const backup = await f.backup.create()
-  await f.checkpoints({ publication: true })
+  const f = await authorizedCliFixture(t, { publication: true })
   const before = JSON.parse(await readFile(join(f.env.WEB3_SECURITY_WITNESS_DIR, 'head.json'), 'utf8'))
-  const restored = await f.restore(backup.id)
+  assert.equal((await f.prepare()).code, 0)
+  await f.signGrant()
+  const restored = { ...(await f.complete()), target: f.restored.target }
   assert.equal(restored.code, 0, restored.output)
   const after = JSON.parse(await readFile(join(f.env.WEB3_SECURITY_WITNESS_DIR, 'head.json'), 'utf8'))
   assert.ok(after.sequence > before.sequence)
