@@ -27,6 +27,8 @@ export function EvidencePanel({ orderId }: { orderId: string }) {
     [version, setVersion] = useState(''),
     [consent, setConsent] = useState(false),
     [busy, setBusy] = useState(false),
+    [downloadingId, setDownloadingId] = useState<string | null>(null),
+    [grants, setGrants] = useState<Record<string, string>>({}),
     [error, setError] = useState('')
   const key = useRef(crypto.randomUUID())
   const submit = async () => {
@@ -53,16 +55,21 @@ export function EvidencePanel({ orderId }: { orderId: string }) {
     }
   }
   const download = async (evidenceId: string) => {
+    if (downloadingId) return
     const token = useAuthStore.getState().view?.csrfToken
+    setDownloadingId(evidenceId)
+    setError('')
     try {
       const r = await authenticatedPost<{ url: string }>(
         `/web3/orders/${orderId}/evidence/attachments/authorize`,
         { evidenceId }
       )
       if (!token || token !== useAuthStore.getState().view?.csrfToken) return
-      window.open(r.url, '_blank', 'noopener,noreferrer')
+      setGrants((prev) => ({ ...prev, [evidenceId]: r.url }))
     } catch (e) {
       setError(apiErrorCopy(e, locale))
+    } finally {
+      setDownloadingId(null)
     }
   }
   return (
@@ -71,12 +78,28 @@ export function EvidencePanel({ orderId }: { orderId: string }) {
       <p className="text-sm text-muted-foreground">{t('evidenceNotice')}</p>
       {resource.error && <p role="alert">{resource.error}</p>}
       {resource.data?.evidence.map((e) => (
-        <article key={e.id} className="rounded-lg border p-3">
+        <article key={e.id} className="space-y-2 rounded-lg border p-3">
           <p className="whitespace-pre-wrap break-words">{e.text}</p>
           {e.attachment?.available && (
-            <Button variant="outline" onClick={() => download(e.id)}>
-              {t('attachment')}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                disabled={downloadingId === e.id}
+                onClick={() => download(e.id)}
+              >
+                {t('attachment')}
+              </Button>
+              {grants[e.id] && (
+                <a
+                  href={grants[e.id]}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-sm underline"
+                >
+                  {e.attachment.filename || t('download')}
+                </a>
+              )}
+            </div>
           )}
         </article>
       ))}

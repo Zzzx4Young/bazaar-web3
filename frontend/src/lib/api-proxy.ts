@@ -163,20 +163,32 @@ export async function proxyApiRequest(
     outgoing.delete('x-request-id')
     outgoing.delete('x-application-request-id')
     if (applicationRequestId) outgoing.set('x-application-request-id', applicationRequestId)
-    const body = upstream.body ? tracked(upstream.body, true) : null
+    const isNullBody = [204, 205, 304].includes(upstream.status)
+    if (isNullBody && upstream.body) {
+      upstream.body.cancel().catch(() => {})
+    }
+    const body = !isNullBody && upstream.body ? tracked(upstream.body, true) : null
     if (!body) cleanup()
     response = new Response(body, { status: upstream.status, headers: outgoing })
   } catch (error) {
     cleanup()
     statusSource = 'proxy'
     applicationRequestId = null
-    failure = expired
-      ? { class: 'TimeoutError', codes: ['ETIMEDOUT'] }
-      : safeTransportFailure(error)
-    response = Response.json(
-      { code: 'UNAVAILABLE', retryable: true, requestId: proxyRequestId },
-      { status: 502 }
-    )
+    if (request.signal.aborted && !expired) {
+      failure = { class: 'AbortError', codes: ['ABORT_ERR'] }
+      response = Response.json(
+        { code: 'ABORTED', retryable: false, requestId: proxyRequestId },
+        { status: 499 }
+      )
+    } else {
+      failure = expired
+        ? { class: 'TimeoutError', codes: ['ETIMEDOUT'] }
+        : safeTransportFailure(error)
+      response = Response.json(
+        { code: 'UNAVAILABLE', retryable: true, requestId: proxyRequestId },
+        { status: 502 }
+      )
+    }
   }
   response.headers.set('x-proxy-request-id', proxyRequestId)
   response.headers.set('x-request-id', applicationRequestId ?? proxyRequestId)
