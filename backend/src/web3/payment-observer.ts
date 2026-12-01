@@ -22,6 +22,11 @@ export interface VerifiedIntentState {
 }
 export interface PaymentChainObserver {
   readIntent(permit: PaymentPermit, tx?: Transaction): Promise<VerifiedIntentState>
+  assertObservedSnapshot?(
+    tx: Transaction,
+    permit: PaymentPermit,
+    observed: VerifiedIntentState
+  ): Promise<void>
 }
 
 // Read existing accepted progress before allowing T04 to retire/release an intent.
@@ -69,5 +74,39 @@ export class CheckpointPaymentObserver implements PaymentChainObserver {
         return unavailable('complete funded projection missing')
     }
     return state
+  }
+  async assertObservedSnapshot(
+    tx: Transaction,
+    permit: PaymentPermit,
+    observed: VerifiedIntentState
+  ): Promise<void> {
+    const cursor = await tx.scanCheckpoint.findUnique({
+      where: { scope: chainScope(this.observer.config) }
+    })
+    if (
+      !cursor ||
+      cursor.status !== 'active' ||
+      cursor.configHash !== deploymentDigest(this.observer.config, this.observer.deployment) ||
+      cursor.height.toString() !== observed.snapshot.height ||
+      cursor.hash !== observed.snapshot.hash
+    )
+      return unavailable('protected payment checkpoint drifted before commit')
+    if (observed.orderState !== 'None') {
+      const projected = await tx.escrowProjection.findUnique({
+        where: {
+          scope_chainOrderId: {
+            scope: chainScope(this.observer.config),
+            chainOrderId: permit.orderId
+          }
+        }
+      })
+      if (
+        !projected ||
+        projected.height !== cursor.height ||
+        projected.blockHash !== cursor.hash ||
+        projected.state !== observed.orderState
+      )
+        return unavailable('complete funded projection drifted before commit')
+    }
   }
 }
