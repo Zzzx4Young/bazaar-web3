@@ -34,7 +34,7 @@ Bazaar Web3 将双语市集体验与**结构化商品承诺**、**下单不可�
 | **订单与结账** | 单件购买与 2–5 件跨卖家原子购物车结账；不可变订单/承诺/媒体快照；模拟付款与模拟余额；30 分钟付款超时与库存释放；复核暂停交易与受影响订单幂等处理 |
 | **履约与争议** | 实物/数字交付、分段补充交付、买家验收、发起争议、申请退款、卖家还价、管理员直接裁决（退款/放款）与实物库存恢复 |
 | **评价体系** | 订单完成后由真实买家评价卖家，并聚合展示公开卖家评分 |
-| **Web3 测试网 *(默认关闭)*** | Sepolia / BZTEST 测试网订单托管、钱包绑定与独立重认证、双源 finalized 核验、ClamAV 私有文件隔离交付与链上争议指引（详见 [Web3 阶段评审摘要](WEB3_STAGE_REVIEW.md)） |
+| **Web3 测试网 *(默认关闭)*** | Sepolia / BZTEST 测试网订单托管、钱包绑定与独立重认证、双源 finalized 核验、ClamAV 私有文件隔离交付与链上争议指引（详见 [后端](backend/README.cn.md) 与 [合约](contracts/README.cn.md)） |
 
 ---
 
@@ -110,11 +110,11 @@ npm run test:e2e:v2
 
 ## 项目目录与文档导航
 
-- [前端 README](frontend/README.md) — Next.js 14 页面、多语言词条、浏览器状态与前端脚本。
-- [后端 README](backend/README.md) — NestJS/Fastify API、数据库角色、种子数据与集成测试。
-- [基础设施 README](infra/README.md) — Docker Compose、Kubernetes 模板、备份恢复与高可用说明。
+- [前端 README](frontend/README.cn.md) — Next.js 14 页面、多语言词条、浏览器状态与前端脚本。
+- [后端 README](backend/README.cn.md) — NestJS/Fastify API、数据库角色、种子数据与集成测试。
+- [基础设施 README](infra/README.cn.md) — Docker Compose、Kubernetes 模板、备份恢复与高可用说明。
+- [合约 README](contracts/README.cn.md) — 本地测试网托管合约、Safe 多签守卫与 Forge/变异测试。
 - [接口契约](backend/openapi/alpha.json) — OpenAPI 请求与响应字段定义。
-- [Web3 阶段评审摘要](WEB3_STAGE_REVIEW.md) — 默认关闭的 Web3 测试网托管路径范围、边界与验证状态。
 - [贡献指南](CONTRIBUTING.md) — 工程范围、编码规范与验收命令。
 
 > 注：`docs/` 为 Git 忽略的本地工作文档目录，用于存放开发计划与阶段验收证据。
