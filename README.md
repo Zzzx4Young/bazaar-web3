@@ -34,7 +34,7 @@ Bazaar Web3 pairs a bilingual marketplace experience with **structured product c
 | **Orders & Checkout** | Single-item purchase and atomic 2–5 item cross-seller cart checkout; immutable order, commitment, and media snapshots; simulated payment & balances; 30-minute payment timeout & stock release; review-triggered trade pause & idempotent resolution |
 | **Fulfillment & Disputes** | Physical/digital delivery, staged/partial delivery, buyer acceptance, issue reporting, refund requests, seller counteroffers, admin adjudication (refund/release), and physical stock restoration |
 | **Reviews** | Verified buyer-to-seller ratings after order completion and public seller scorecards |
-| **Web3 Testnet *(Opt-in)*** | Feature-flagged Sepolia / BZTEST order escrow, wallet binding & re-authentication, dual-RPC finalized verification, ClamAV-scanned private file delivery, and on-chain dispute guidance ([review summary](WEB3_STAGE_REVIEW.md)) |
+| **Web3 Testnet *(Opt-in)*** | Feature-flagged Sepolia / BZTEST order escrow, wallet binding & re-authentication, dual-RPC finalized verification, ClamAV-scanned private file delivery, and on-chain dispute guidance (see [Backend](backend/README.md) & [Contracts](contracts/README.md)) |
 
 ---
 
@@ -114,7 +114,7 @@ npm run test:e2e:v2
 - [Backend README](backend/README.md) — NestJS/Fastify API, Prisma schema & roles, seeding, and integration suites.
 - [Infrastructure README](infra/README.md) — Docker Compose stacks, Kubernetes manifests, backups, and HA notes.
 - [OpenAPI Contract](backend/openapi/alpha.json) — Machine-readable API request/response schemas.
-- [Web3 Stage Review](WEB3_STAGE_REVIEW.md) — Scope, boundaries, and verification status of the opt-in Web3 testnet escrow track.
+- [Contracts README](contracts/README.md) — Local testnet escrow smart contracts, Safe multisig guard, and Forge/mutation suites.
 - [Contributing Guide](CONTRIBUTING.md) — Engineering scope, coding conventions, and acceptance commands.
 
 > Note: `docs/` is a Git-ignored local workspace for planning documents and historical evidence snapshots.
