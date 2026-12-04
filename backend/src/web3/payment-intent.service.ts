@@ -98,8 +98,8 @@ export class PaymentIntentService {
   closeOrder(auth: Authenticated, orderId: string, key: string) {
     return this.chainSafe(() => this.closeOrderInternal(auth, orderId, key))
   }
-  private async authenticated(auth: Authenticated) {
-    const current = await this.auth.authenticate('bazaar_session=' + auth.token)
+  private async authenticated(auth: Authenticated, tx?: Transaction) {
+    const current = await this.auth.authenticate('bazaar_session=' + auth.token, tx)
     if (current.account.id !== auth.account.id || current.account.role !== 'participant')
       throw new DomainError('FORBIDDEN')
     return current
@@ -146,10 +146,12 @@ export class PaymentIntentService {
   private async lockOrder(tx: Transaction, auth: Authenticated, orderId: string) {
     const hint = await tx.order.findUnique({ where: { id: orderId } })
     if (!hint || hint.buyerId !== auth.account.id) throw new DomainError('NOT_FOUND')
+    // Chain -> Account -> Session -> Listing -> Order, shared with file/worker paths.
+    await assertChainGate(tx, this.config)
     await tx.$queryRaw`SELECT "id" FROM "Account" WHERE "id" = ${auth.account.id}::uuid FOR UPDATE`
+    await this.session(tx, auth)
     await tx.$queryRaw`SELECT "id" FROM "Listing" WHERE "id" = ${hint.listingId}::uuid FOR UPDATE`
     await tx.$queryRaw`SELECT "id" FROM "Order" WHERE "id" = ${orderId}::uuid FOR UPDATE`
-    await this.session(tx, auth)
     const order = await tx.order.findUniqueOrThrow({ where: { id: orderId } })
     if (order.settlementMode !== 'testnet_escrow') throw new DomainError('STATE_CONFLICT')
     return order
@@ -275,7 +277,7 @@ export class PaymentIntentService {
     if (!terms) throw new DomainError('WALLET_UNAVAILABLE')
     return this.read(auth, terms.initialIntentId)
   }
-  private async record(tx: Transaction, id: string): Promise<IssuanceRecord> {
+  private async record(tx: Transaction, id: string, replacementEpoch?: string): Promise<IssuanceRecord> {
     const i = await tx.paymentIntent.findUnique({ where: { id } })
     if (!i) throw new DomainError('NOT_FOUND')
     const t = await tx.paymentOrderTerms.findUnique({ where: { orderId: i.orderId } })
@@ -302,11 +304,10 @@ export class PaymentIntentService {
       p.token !== this.config.token ||
       p.amountAtoms !== snap.amountAtoms ||
       p.seller !== snap.sellerWallet ||
-      p.stockId !== stock.stockId ||
-      (await this.wallets.recoveryEpoch()) !== t.recoveryEpoch
+      p.stockId !== stock.stockId
     )
       throw new DomainError('WALLET_UNAVAILABLE')
-    const record: IssuanceRecord = {
+    let record: IssuanceRecord = {
       id: i.id,
       orderId: i.orderId,
       listingId: t.listingId,
@@ -318,6 +319,10 @@ export class PaymentIntentService {
       permit: p,
       previousIntentId: i.previousIntentId
     }
+    if ((await this.wallets.recoveryEpoch()) !== t.recoveryEpoch) {
+      if (!this.journal.bindOrderEpoch) throw new DomainError('WALLET_UNAVAILABLE')
+      record = await this.journal.bindOrderEpoch(record, t.initialIntentId, replacementEpoch)
+    }
     if (p.stockGeneration !== stock.generation || p.previousOrderId !== stock.previousOrderId) {
       const state = await tx.paymentIntentState.findUnique({ where: { intentId: id } })
       if (state?.status !== 'funded' || !this.journal.assertHistoricalRefund)
@@ -326,7 +331,7 @@ export class PaymentIntentService {
     }
     return record
   }
-  private async readInternal(auth: Authenticated, id: string) {
+  private async readInternal(auth: Authenticated, id: string, replacementEpoch?: string) {
     auth = await this.authenticated(auth)
     if (this.config.chainDeployment)
       await this.journal.assertBusinessBasis?.(
@@ -337,7 +342,7 @@ export class PaymentIntentService {
     if (!original) throw new DomainError('NOT_FOUND')
     const loaded = await transact(this.client, async (tx) => {
       await this.lockOrder(tx, auth, original.orderId)
-      const r = await this.record(tx, id),
+      const r = await this.record(tx, id, replacementEpoch),
         state = await tx.paymentIntentState.findUnique({ where: { intentId: id } })
       const stock = await tx.testnetStock.findUniqueOrThrow({ where: { listingId: r.listingId } })
       if (!state) throw new DomainError('WALLET_UNAVAILABLE')
@@ -356,11 +361,18 @@ export class PaymentIntentService {
       if (!signature) {
         if (loaded.r.permit.signerKeyId !== this.signer.keyId)
           throw new DomainError('WALLET_UNAVAILABLE')
+        // Signing can involve remote I/O. Keep its result private until all mutable
+        // authority is rechecked under locks and the signature row commits.
+        await transact(this.client, tx => assertChainGate(tx, this.config, true))
+        const signed = await this.signer.sign(loaded.r.permit)
         await transact(this.client, async (tx) => {
           await this.lockOrder(tx, auth, loaded.r.orderId)
-          await this.record(tx, id)
+          await this.record(tx, id, replacementEpoch)
           await assertChainGate(tx, this.config, true)
-          const signed = await this.signer.sign(loaded.r.permit)
+          const state = await tx.paymentIntentState.findUniqueOrThrow({ where: { intentId: id } })
+          const stock = await tx.testnetStock.findUniqueOrThrow({ where: { listingId: loaded.r.listingId } })
+          if (state.status !== 'issued' || stock.activeOrderId !== loaded.r.orderId)
+            throw new DomainError('STATE_CONFLICT')
           await tx.paymentSignature.upsert({
             where: { intentId: id },
             create: { intentId: id, signature: signed },
@@ -499,20 +511,23 @@ export class PaymentIntentService {
             }
           }
         }
-        // An original committed tuple can complete its independent registration,
-        // but a failed registration must remain issued and recoverable.
-        if (state.status === 'issued') await this.journal.authorize(r)
-        return { done: false as const, r }
+        // Reconcile an exact committed tuple even if its independent outcome
+        // survived a lost business projection. Signing still uses authorize(),
+        // which rejects resolved intents.
+        await this.journal.prepareReconciliation(r)
+        const preparedEpoch = await this.wallets.recoveryEpoch()
+        return { done: false as const, r, preparedEpoch }
       })
       if (prepared.done) return prepared.result
+      const { r, preparedEpoch } = prepared
       canMarkReconciling = true
       if (!this.observer) throw new DomainError('WALLET_UNAVAILABLE')
-      const { r } = prepared
       const s = await this.observer.readIntent(r.permit),
         outcome = await this.verify(r, s)
-      // Persist independent outcome first. If the commit transaction dies, the exact
+      // Persist independent outcome first. If this transaction dies, the exact
       // original operation can reconcile again; no new permit is authorized.
       await this.journal.resolve(r, outcome, s)
+      canMarkReconciling = false
       const status =
         outcome === 'funded'
           ? 'funded'
@@ -520,6 +535,7 @@ export class PaymentIntentService {
             ? 'revoked'
             : 'expired'
       return await transact(this.client, async (tx) => {
+        await this.authenticated(auth, tx)
         await this.lockOrder(tx, auth, original.orderId)
         const current = await tx.paymentIntentState.findUniqueOrThrow({ where: { intentId: id } })
         if (['revoked', 'expired', 'funded'].includes(current.status)) {
@@ -532,11 +548,21 @@ export class PaymentIntentService {
             protection: stock.activeOrderId === r.orderId ? 'held' : 'released'
           }
         }
+        if ((await this.wallets.recoveryEpoch()) !== preparedEpoch)
+          throw new DomainError('WALLET_UNAVAILABLE')
+        await this.observer!.assertObservedSnapshot?.(tx, r.permit, s)
         await tx.paymentIntentState.update({
           where: { intentId: id },
           data: { status, verification: json(s) }
         })
-        return { intentId: id, status, protection: 'held' }
+        const stock = await tx.testnetStock.findUniqueOrThrow({
+          where: { listingId: r.listingId }
+        })
+        return {
+          intentId: id,
+          status,
+          protection: stock.activeOrderId === r.orderId ? 'held' : 'released'
+        }
       })
     } catch (e) {
       if (canMarkReconciling)
@@ -558,7 +584,7 @@ export class PaymentIntentService {
     const prepared = await transact(this.client, async (tx) => {
       const order = await this.lockOrder(tx, auth, orderId)
       const replay = await this.request(tx, auth, 'replace', key, { orderId, oldId })
-      if (replay) return { replay, r: null }
+      if (replay) return { replay, r: null, preparedEpoch: null }
       const r = await this.record(tx, oldId),
         state = await tx.paymentIntentState.findUniqueOrThrow({ where: { intentId: oldId } })
       const stock = await tx.testnetStock.findUniqueOrThrow({
@@ -579,21 +605,43 @@ export class PaymentIntentService {
         !state.verification
       )
         throw new DomainError('STATE_CONFLICT')
-      return { replay: null, r }
+      if (!this.observer) throw new DomainError('WALLET_UNAVAILABLE')
+      const preparedEpoch = await this.wallets.recoveryEpoch()
+      return { replay: null, r, preparedEpoch }
     })
-    if (prepared.replay) return this.read(auth, prepared.replay)
-    const r = prepared.r!
-    // Re-read finalized state outside the DB transaction: an old DB projection alone
-    // never authorizes replacement, and slow RPCs must not hold global chain locks.
-    if (!this.observer) throw new DomainError('WALLET_UNAVAILABLE')
-    const s = await this.observer.readIntent(r.permit)
-    if ((await this.verify(r, s)) !== 'invalid') throw new DomainError('STATE_CONFLICT')
-    await this.journal.resolve(r, 'invalid', s)
-    const id = await transact(this.client, async (tx) => {
+    if (prepared.replay) return this.readInternal(auth, prepared.replay)
+    const { r, preparedEpoch } = prepared
+    let s: VerifiedIntentState
+    try {
+      // Re-read finalized state outside locks: an old DB projection alone never authorizes replacement.
+      s = await this.observer!.readIntent(r!.permit)
+      if ((await this.verify(r!, s)) !== 'invalid') throw new DomainError('STATE_CONFLICT')
+      await this.journal.resolve(r!, 'invalid', s)
+    } catch (e) {
+      const retryable =
+        e instanceof ChainVerificationError ||
+        (e instanceof DomainError &&
+          (e.code === 'WALLET_UNAVAILABLE' || e.code === 'STATE_CONFLICT'))
+      if (retryable) {
+        const replay = await transact(this.client, async (tx) => {
+          await this.authenticated(auth, tx)
+          await this.lockOrder(tx, auth, orderId)
+          return this.request(tx, auth, 'replace', key, { orderId, oldId })
+        })
+        if (replay) return this.readInternal(auth, replay)
+      }
+      throw e
+    }
+    const outcome = await transact(this.client, async (tx) => {
+      await this.authenticated(auth, tx)
       const order = await this.lockOrder(tx, auth, orderId)
       const replay = await this.request(tx, auth, 'replace', key, { orderId, oldId })
-      if (replay) return replay
-      const state = await tx.paymentIntentState.findUniqueOrThrow({ where: { intentId: oldId } })
+      if (replay) return { id: replay, created: false }
+      if ((await this.wallets.recoveryEpoch()) !== preparedEpoch)
+        throw new DomainError('WALLET_UNAVAILABLE')
+      await this.observer!.assertObservedSnapshot?.(tx, r!.permit, s)
+      const currentRecord = await this.record(tx, oldId),
+        state = await tx.paymentIntentState.findUniqueOrThrow({ where: { intentId: oldId } })
       const stock = await tx.testnetStock.findUniqueOrThrow({
         where: { listingId: order.listingId }
       })
@@ -604,6 +652,7 @@ export class PaymentIntentService {
         }
       })
       if (
+        currentRecord.orderId !== orderId ||
         order.status !== 'pending_payment' ||
         !['revoked', 'expired'].includes(state.status) ||
         stock.activeOrderId !== orderId ||
@@ -611,66 +660,91 @@ export class PaymentIntentService {
         !state.verification
       )
         throw new DomainError('STATE_CONFLICT')
-      const next = await this.append(tx, orderId, orderTerms(r.permit), oldId)
+      const next = await this.append(tx, orderId, orderTerms(currentRecord.permit), oldId)
       await this.request(tx, auth, 'replace', key, { orderId, oldId }, next)
-      return next
+      return { id: next, created: true }
     })
-    return this.read(auth, id)
+    // This capability exists only for a newly appended replacement. Replaying
+    // an unknown pre-restore intent must not promote it to the current epoch.
+    return this.readInternal(auth, outcome.id, outcome.created ? preparedEpoch! : undefined)
   }
   private async closeOrderInternal(auth: Authenticated, orderId: string, key: string) {
     auth = await this.authenticated(auth)
     const prepared = await transact(this.client, async (tx) => {
       const order = await this.lockOrder(tx, auth, orderId)
       const replay = await this.request(tx, auth, 'close', key, { orderId })
-      if (replay) return { replay: true as const, records: [] }
+      if (replay) return { replay: true as const }
       if (order.status !== 'pending_payment') throw new DomainError('STATE_CONFLICT')
       const intents = await tx.paymentIntent.findMany({
         where: { orderId },
         orderBy: { createdAt: 'asc' }
       })
-      if (!intents.length) throw new DomainError('WALLET_UNAVAILABLE')
-      const records = []
+      if (!intents.length || !this.observer) throw new DomainError('WALLET_UNAVAILABLE')
+      const entries: { id: string; record: IssuanceRecord }[] = []
       for (const i of intents) {
         const r = await this.record(tx, i.id),
           state = await tx.paymentIntentState.findUniqueOrThrow({ where: { intentId: i.id } })
         if (!['revoked', 'expired'].includes(state.status)) throw new DomainError('STATE_CONFLICT')
-        records.push({ id: i.id, record: r })
+        entries.push({ id: i.id, record: r })
       }
-      return { replay: false as const, records }
+      const preparedEpoch = await this.wallets.recoveryEpoch()
+      return { replay: false as const, entries, preparedEpoch }
     })
     if (prepared.replay) return { orderId, status: 'cancelled' }
-    if (!this.observer) throw new DomainError('WALLET_UNAVAILABLE')
+    const { entries, preparedEpoch } = prepared
     let lastEvidence: VerifiedIntentState | null = null
-    for (const entry of prepared.records) {
-      const s = await this.observer.readIntent(entry.record.permit)
-      if ((await this.verify(entry.record, s)) !== 'invalid') throw new DomainError('STATE_CONFLICT')
-      if (
-        lastEvidence &&
-        (lastEvidence.snapshot.height !== s.snapshot.height ||
-          lastEvidence.snapshot.hash !== s.snapshot.hash ||
-          lastEvidence.snapshot.timestamp !== s.snapshot.timestamp)
-      )
-        throw new DomainError('WALLET_UNAVAILABLE')
-      lastEvidence = s
+    const last = entries[entries.length - 1]
+    try {
+      for (const entry of entries) {
+        const s = await this.observer!.readIntent(entry.record.permit)
+        if ((await this.verify(entry.record, s)) !== 'invalid')
+          throw new DomainError('STATE_CONFLICT')
+        if (
+          lastEvidence &&
+          (lastEvidence.snapshot.height !== s.snapshot.height ||
+            lastEvidence.snapshot.hash !== s.snapshot.hash ||
+            lastEvidence.snapshot.timestamp !== s.snapshot.timestamp)
+        )
+          throw new DomainError('WALLET_UNAVAILABLE')
+        lastEvidence = s
+      }
+      if (!lastEvidence) throw new DomainError('WALLET_UNAVAILABLE')
+      await this.journal.resolve(last.record, 'invalid', lastEvidence)
+    } catch (e) {
+      const retryable =
+        e instanceof ChainVerificationError ||
+        (e instanceof DomainError &&
+          (e.code === 'WALLET_UNAVAILABLE' || e.code === 'STATE_CONFLICT'))
+      if (retryable) {
+        const replay = await transact(this.client, async (tx) => {
+          await this.authenticated(auth, tx)
+          await this.lockOrder(tx, auth, orderId)
+          return this.request(tx, auth, 'close', key, { orderId })
+        })
+        if (replay) return { orderId, status: 'cancelled' }
+      }
+      throw e
     }
-    const last = prepared.records[prepared.records.length - 1]
-    if (!last || !lastEvidence) throw new DomainError('WALLET_UNAVAILABLE')
-    await this.journal.resolve(last.record, 'invalid', lastEvidence)
     return transact(this.client, async (tx) => {
+      await this.authenticated(auth, tx)
       const order = await this.lockOrder(tx, auth, orderId)
       const replay = await this.request(tx, auth, 'close', key, { orderId })
       if (replay) return { orderId, status: 'cancelled' }
+      if ((await this.wallets.recoveryEpoch()) !== preparedEpoch)
+        throw new DomainError('WALLET_UNAVAILABLE')
+      await this.observer!.assertObservedSnapshot?.(tx, last.record.permit, lastEvidence!)
       if (order.status !== 'pending_payment') throw new DomainError('STATE_CONFLICT')
       const intents = await tx.paymentIntent.findMany({
         where: { orderId },
         orderBy: { createdAt: 'asc' }
       })
       if (
-        intents.length !== prepared.records.length ||
-        intents.some((intent, index) => intent.id !== prepared.records[index].id)
+        intents.length !== entries.length ||
+        intents.some((intent, idx) => intent.id !== entries[idx].id)
       )
         throw new DomainError('STATE_CONFLICT')
       for (const i of intents) {
+        await this.record(tx, i.id)
         const state = await tx.paymentIntentState.findUniqueOrThrow({ where: { intentId: i.id } })
         if (!['revoked', 'expired'].includes(state.status)) throw new DomainError('STATE_CONFLICT')
       }

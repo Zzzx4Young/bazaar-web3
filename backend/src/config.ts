@@ -183,11 +183,14 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       origin.origin !== 'http://localhost:3000')
   )
     throw new Error('DEV_EMAIL_BIND_SKIP_REAUTH requires local development configuration')
+  const web3 = readWeb3Config(env)
   const config: AppConfig = {
     databaseUrl: url.toString(),
-    privateLifecycle: readPrivateLifecycleConfig(env),
-    web3: readWeb3Config(env),
-    privateFiles: readPrivateFileConfig(env, env.APP_ORIGIN ?? 'http://localhost:3000'),
+    privateLifecycle: web3 ? readPrivateLifecycleConfig(env) : null,
+    web3,
+    privateFiles: web3
+      ? readPrivateFileConfig(env, env.APP_ORIGIN ?? 'http://localhost:3000')
+      : null,
     listingCommitmentPolicy,
     host: env.HOST ?? '127.0.0.1',
     port,

@@ -169,9 +169,6 @@ export class RefundJournal {
       f = e.refund
     const result = await this.transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${r.scope + ':' + r.listingId},0))`
-      const [meta] = await tx.$queryRaw<
-        { recoveryEpoch: string }[]
-      >`SELECT "recoveryEpoch" FROM "WalletLedgerMeta" WHERE "singleton"=true`
       const [old] = await tx.$queryRaw<
         RefundExit[]
       >`SELECT * FROM "PaymentLedgerRefundExit" WHERE "scope"=${r.scope} AND "chainOrderId"=${p.orderId}`
@@ -198,12 +195,13 @@ export class RefundJournal {
         { outcome: string }[]
       >`SELECT "outcome" FROM "PaymentLedgerResolution" WHERE "intentId"=${r.id}::uuid`
       if (ended?.outcome === 'invalid') contradiction('refund contradicts independent invalidity')
+      // Refund authority is the exact witnessed issuance and current stock head,
+      // even when authentication has moved to a later recovery epoch.
       if (
         !issued ||
         stable(issued) !== stable(r) ||
         head?.intentId !== r.id ||
-        head.stockId !== r.stockId ||
-        meta.recoveryEpoch !== r.recoveryEpoch
+        head.stockId !== r.stockId
       )
         throw new DomainError('WALLET_UNAVAILABLE')
       await options.checkpoint?.('before-refund-ledger-write', tx, 1)

@@ -1,7 +1,8 @@
 import type { RecoveryConsumptionGuard } from './recovery-authorization-publication.js'
 import { assertRuntimeTrustFiles } from './checkpoint-trust.js'
 import type { Transaction } from '../database/transaction.js'
-import { verifyCheckpointHistory } from './checkpoint-history.js'
+import { verifyEpochCheckpointHistory } from './epoch-transition-proof.js'
+import { verifyCheckpointHistory, type CheckpointHistory } from './checkpoint-history.js'
 import { createPublicKey, verify, createHash } from 'node:crypto'
 import { constants, readFileSync, lstatSync, realpathSync } from 'node:fs'
 import { open, realpath, lstat } from 'node:fs/promises'
@@ -165,7 +166,7 @@ export function createWitnessCheckpointGuard(
         ...(o.historyFile ? [o.historyFile] : []),
         ...(o.configurationFile ? [o.configurationFile] : [])
       ])
-    const { payload } = await readSignedCheckpoint(o)
+    const { payload, hash: checkpointHash } = await readSignedCheckpoint(o)
     if (
       payload.pending ||
       current.ledgerId !== o.ledgerId ||
@@ -179,7 +180,10 @@ export function createWitnessCheckpointGuard(
       const bytes = await bounded(o.historyFile, 4000000)
       if (createHash('sha256').update(bytes).digest('hex') !== payload.historyHash)
         throw new Error('CHECKPOINT_HISTORY_MISMATCH')
-      await verifyCheckpointHistory(tx, JSON.parse(bytes.toString()), o.namespace, o.ledgerId)
+      const history = JSON.parse(bytes.toString()) as CheckpointHistory
+      if (o.namespace === 'wallet')
+        await verifyEpochCheckpointHistory(tx, history, o, checkpointHash, current)
+      else await verifyCheckpointHistory(tx, history, o.namespace, o.ledgerId)
     }
   }
 }

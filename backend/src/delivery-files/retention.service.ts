@@ -1,3 +1,4 @@
+import { lockPrivateFiles, assertReferencesComplete } from './lifecycle-references.js'
 import { assertPublicationOpening } from '../auth/publication-runtime.js'
 import { randomUUID } from 'node:crypto'
 import type { PrismaClient, PrivateFileVersion } from '../generated/prisma/client.js'
@@ -22,6 +23,41 @@ export async function assertOrderFilesMutable(tx: Transaction, orderId: string) 
   )
     throw new DomainError('STATE_CONFLICT')
 }
+// This is evidence validation, not permission to delete. Callers must also
+// establish the current recovery run's copy-store confirmation.
+export async function confirmedDeletion(
+  tx: Transaction,
+  ledger: PrivateLifecycleLedger,
+  versionId: string
+) {
+  const v = await tx.privateFileVersion.findUnique({ where: { id: versionId } })
+  const claim = await ledger.find('claim', versionId)
+  const done = await ledger.find('deleted', versionId)
+  if (!v || !claim || !done) return false
+  const disposition = await tx.privateFileDisposition.findUnique({ where: { versionId } })
+  const upload = await tx.privateUpload.findUnique({ where: { id: v.uploadId } })
+  if (!disposition) return false
+  return (
+    claim.payload.versionId === v.id &&
+    claim.payload.orderId === v.orderId &&
+    claim.payload.ownerId === v.ownerId &&
+    claim.payload.objectKey === v.objectKey &&
+    claim.payload.objectVersion === v.objectVersion &&
+    claim.payload.sha256 === v.sha256 &&
+    claim.payload.byteSize === v.byteSize &&
+    done.payload.versionId === v.id &&
+    done.payload.claimId === claim.payload.claimId &&
+    done.payload.objectKey === v.objectKey &&
+    done.payload.objectVersion === v.objectVersion &&
+    done.payload.deadline === claim.payload.deadline &&
+    Number.isFinite(Date.parse(String(claim.payload.deadline))) &&
+    Number.isFinite(Date.parse(String(done.payload.deletedAt))) &&
+    disposition?.claimId === claim.payload.claimId &&
+    disposition.state === 'deleted' &&
+    disposition.deadline.toISOString() === claim.payload.deadline &&
+    upload?.status === 'cleaned'
+  )
+}
 export class RetentionService {
   constructor(
     readonly client: PrismaClient,
@@ -33,8 +69,8 @@ export class RetentionService {
   ) {}
   private async lock(tx: Transaction) {
     if (!this.recoveryRunId) await assertPublicationOpening(this.config.publication)
-    await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended('private-files:' || current_schema(),0))`
     await lockChain(tx, chainScope(this.config))
+    await lockPrivateFiles(tx)
     const gate = await tx.privateRecoveryState.findUnique({ where: { singleton: true } })
     const global = await tx.privateFileGlobal.findUnique({ where: { singleton: true } })
     if (
@@ -53,6 +89,11 @@ export class RetentionService {
     const orders = [...new Set([v.orderId, ...refs.map((r) => r.orderId)])]
     let until = 0
     for (const orderId of orders) {
+      try {
+        await assertReferencesComplete(tx, this.ledger, orderId)
+      } catch {
+        return { eligible: false, reason: 'independent_reference_missing' }
+      }
       const c = this.recoveryRunId
         ? await recoveryRetentionContext(tx, this.config, orderId, this.recoveryRunId)
         : await deliveryContext(tx, this.config, orderId)
@@ -193,10 +234,27 @@ export class RetentionService {
         !claim ||
         claim.payload.claimId !== claimId ||
         claim.payload.objectKey !== v.objectKey ||
-        claim.payload.sha256 !== v.sha256
+        claim.payload.sha256 !== v.sha256 ||
+        claim.payload.objectVersion !== v.objectVersion ||
+        claim.payload.byteSize !== v.byteSize ||
+        claim.payload.orderId !== v.orderId ||
+        claim.payload.ownerId !== v.ownerId ||
+        claim.payload.versionId !== v.id
       )
         throw new DomainError('FILE_UNAVAILABLE')
-      if (fence.state === 'deleted') return { id: claimId, state: 'deleted' }
+      if (fence.state === 'deleted') {
+        await assertReferencesComplete(tx, this.ledger, v.orderId)
+        if (!(await confirmedDeletion(tx, this.ledger, v.id)))
+          throw new DomainError('FILE_UNAVAILABLE')
+        // A restored copy may contain bytes even when the original run deleted
+        // them. Reconfirm all copies without releasing quota a second time.
+        if (this.recoveryRunId) {
+          if (!this.store.assertRetentionSafety) throw new DomainError('FILE_UNAVAILABLE')
+          await this.store.assertRetentionSafety()
+          await this.store.deleteAndConfirm(v.objectKey)
+        }
+        return { id: claimId, state: 'deleted' }
+      }
       const done = await this.ledger.find('deleted', v.id)
       if (!done) {
         const eligible = await this.evaluate(tx, v)
@@ -213,6 +271,20 @@ export class RetentionService {
           deletedAt: this.now().toISOString(),
           deadline: eligible.deadline
         })
+      }
+      if (done) {
+        if (
+          done.payload.claimId !== claimId ||
+          done.payload.versionId !== v.id ||
+          done.payload.objectKey !== v.objectKey ||
+          done.payload.objectVersion !== v.objectVersion ||
+          done.payload.deadline !== claim.payload.deadline
+        )
+          throw new DomainError('FILE_UNAVAILABLE')
+        await assertReferencesComplete(tx, this.ledger, v.orderId)
+        if (!this.store.assertRetentionSafety) throw new DomainError('FILE_UNAVAILABLE')
+        await this.store.assertRetentionSafety()
+        await this.store.deleteAndConfirm(v.objectKey)
       }
       await tx.privateFileQuota.update({
         where: { accountId: v.ownerId },

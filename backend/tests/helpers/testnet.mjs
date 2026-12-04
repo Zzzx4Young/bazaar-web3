@@ -11,8 +11,8 @@ import { hashPassword } from '../../dist/auth/password.js'
 import { readConfig } from '../../dist/config.js'
 
 const password = 'Virtual-T03-seller-password-only'
-export async function testnetFixture(overrides = {}, securityOptions = {}) {
-  const db = await sandbox(),
+export async function testnetFixture(overrides = {}, securityOptions = {}, businessUrl) {
+  const db = await sandbox(businessUrl),
     security = await isolatedLedger(securityOptions),
     f = await fixture(db, 'digital', '10')
   await db.client.digitalInventory.create({ data: { listingId: f.listing.id } })

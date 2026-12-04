@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { sandbox } from './helpers/database.mjs'
 import { EscrowProjector } from '../dist/web3/escrow-projector.js'
+import { persistPrivateFinality } from '../dist/delivery-files/lifecycle-projection.js'
 const h = (n) => '0x' + n.toString(16).padStart(64, '0')
 const a = (n) => '0x' + n.toString(16).padStart(40, '0')
 const config = {
@@ -248,3 +249,30 @@ for(const part of ['events','state','globals'])test('T07 review: same-H replay r
  assert.equal((await db.client.scanCheckpoint.findFirstOrThrow()).status,'isolated')
  assert.equal((await db.client.escrowProjection.findFirstOrThrow()).state,'Refunded')
 }))
+
+// Mirrors run-chain-indexer.mjs wiring: missing business mappings must commit a
+// protected recovering projection instead of rolling back the chain scan.
+test('W06 missing private terminal mapping commits recovering state with the real lifecycle callback', async () => {
+  const db = await sandbox()
+  let writes = 0
+  try {
+    const scope = config.chainId + ':' + config.escrow
+    const p = new EscrowProjector(db.client, config, deployment,
+      undefined, persistPrivateFinality({ terminal: async () => { writes++ } }, scope))
+    await p.initialize('recovery')
+    const result = await p.project(range())
+    assert.equal(result.status, 'recovering')
+    const projection = await db.client.escrowProjection.findFirstOrThrow()
+    assert.equal(projection.holdReason, 'PRIVATE_BASIS_MISSING')
+    assert.equal(projection.downloadEnabled, false)
+    assert.equal(projection.businessOrderId, null)
+    assert.equal((await db.client.chainStockProjection.findFirstOrThrow()).status, 'blocked_registered')
+    assert.equal((await db.client.scanCheckpoint.findFirstOrThrow()).status, 'recovering')
+    assert.equal((await db.client.scanCheckpoint.findFirstOrThrow()).height, 3n)
+    assert.equal(await db.client.chainEvent.count(), 4)
+    assert.equal(writes, 0)
+    await p.project(range()) // dedup does not manufacture a mapping or terminal receipt
+    assert.equal(await db.client.chainEvent.count(), 4)
+    assert.equal(writes, 0)
+  } finally { await db.close() }
+})

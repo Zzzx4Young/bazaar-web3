@@ -43,14 +43,18 @@ it('binds a Gmail address with session, CSRF and code in local development', asy
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/auth/email/bind/request',
     expect.objectContaining({ body: JSON.stringify({
       email: 'new.user+shop@gmail.com', locale: 'zh-CN'
-    }), headers: expect.objectContaining({ 'X-CSRF-Token': 'test-csrf' }) })))
+    }), headers: expect.any(Headers) })))
+  const requestHeaders = fetchMock.mock.calls.find(([url]) => url === '/api/auth/email/bind/request')?.[1]?.headers
+  expect(new Headers(requestHeaders).get('X-CSRF-Token')).toBe('test-csrf')
   fireEvent.change(await screen.findByLabelText('verificationCode'),
     { target: { value: '123456' } })
   fireEvent.click(screen.getByRole('button', { name: 'verifyEmailCode' }))
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/auth/email/bind/verify',
     expect.objectContaining({ body: JSON.stringify({
       email: 'new.user+shop@gmail.com', code: '123456'
-    }), headers: expect.objectContaining({ 'X-CSRF-Token': 'test-csrf' }) })))
+    }), headers: expect.any(Headers) })))
+  const verifyHeaders = fetchMock.mock.calls.find(([url]) => url === '/api/auth/email/bind/verify')?.[1]?.headers
+  expect(new Headers(verifyHeaders).get('X-CSRF-Token')).toBe('test-csrf')
   expect(await screen.findByText('emailLinked')).toBeInTheDocument()
   expect(useAuthStore.getState().view?.csrfToken).toBe('rotated-csrf')
 })

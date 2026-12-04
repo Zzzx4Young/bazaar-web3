@@ -202,7 +202,7 @@ export class RefundRecoveryService {
     }
     const evidence: RefundEvidence = {
       schemaVersion: 1,
-      record,
+      record: await this.payments.bindOrderEpoch(record, terms.initialIntentId),
       snapshot: head,
       deploymentHash: deploymentDigest(this.observer.config, this.observer.deployment),
       order,

@@ -35,7 +35,7 @@ interface LedgerPosition {
 interface PublicationOrigin extends LedgerPosition {
   checkpointHash: string
 }
-interface PublicationCheckpoint {
+export interface PublicationCheckpoint {
   version: 1
   kind: 'recovery-publication'
   environmentId: string
@@ -50,6 +50,12 @@ interface PublicationCheckpoint {
 export interface PublicationReceipt {
   checkpointHash: string
   checkpoint: PublicationCheckpoint
+}
+export interface RecoveryConsumptionProof {
+  document: { payload: PublicationCheckpoint; signature: string }
+  documentBytes: string
+  entry: PublicationRecord
+  checkpointHash: string
 }
 interface Options {
   directory: string
@@ -285,6 +291,41 @@ export class LocalCheckpointPublicationStore {
       receipts.push({ checkpointHash: parentHash, checkpoint: p })
     }
     return { entries, receipts }
+  }
+  // Export only the consumed nonce's public attestation, never other decrypted
+  // ledger records or custody keys. Consumers must still verify the pinned
+  // signature and the exact authorization/nonce binding before using the proof.
+  async recoveryConsumptionProof(nonce: string): Promise<RecoveryConsumptionProof> {
+    if (typeof nonce !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(nonce))
+      throw new Error('INVALID_CONSUMPTION_NONCE')
+    const current = await this.recover()
+    const at = current.entries.findIndex(
+      (entry) => entry.namespace === 'recovery-authorizations' && entry.ledgerId === nonce
+    )
+    if (at < 0) throw new Error('CONSUMPTION_PROOF_MISSING')
+    const entry = current.entries[at],
+      receipt = current.receipts[at],
+      bytes = await read(join(this.o.directory, name(at), 'checkpoint.json'), 100000)
+    // Bind this second read to the exact signed document already authenticated
+    // by recover(), including if custody files changed after its snapshot.
+    if (sha(bytes) !== receipt.checkpointHash)
+      throw new Error('CONSUMPTION_PROOF_MISMATCH')
+    const document = JSON.parse(bytes.toString()) as {
+      payload: PublicationCheckpoint
+      signature: string
+    }
+    if (
+      stable(document.payload) !== stable(receipt.checkpoint) ||
+      typeof document.signature !== 'string' ||
+      document.payload.entryHash !== sha(stable(entry))
+    )
+      throw new Error('CONSUMPTION_PROOF_MISMATCH')
+    return {
+      document: { payload: document.payload, signature: document.signature },
+      documentBytes: bytes.toString(),
+      entry,
+      checkpointHash: receipt.checkpointHash
+    }
   }
   async publish(entry: PublicationRecord): Promise<PublicationReceipt> {
     validate(entry, this.o.environmentId)

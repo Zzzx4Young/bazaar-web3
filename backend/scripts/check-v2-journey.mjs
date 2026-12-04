@@ -111,7 +111,7 @@ try {
   const runtimeUrl = new URL(db.url)
   runtimeUrl.username = runtimeRole
   runtimeUrl.password = runtimePassword
-  app = await createApp(readConfig({ DATABASE_URL: runtimeUrl.toString(), APP_ORIGIN: origin }), false, { logRequest: (entry) => requestLogs.push(entry) })
+  app = await createApp(readConfig({ DATABASE_URL: runtimeUrl.toString(), APP_ORIGIN: origin, TRUSTED_PROXY_CIDRS: '127.0.0.1/32' }), false, { logRequest: (entry) => requestLogs.push(entry) })
   await app.listen(0, '127.0.0.1')
   const backendPort = app.getHttpServer().address().port
   const frontendDir = new URL('../../frontend/', import.meta.url)
@@ -165,6 +165,7 @@ try {
       !/^\/api\/(orders|admin\/disputes)(?:\/|$)/.test(new URL(response.url()).pathname)) return
     const commandKey = request.headers()['idempotency-key']
     if (commandKey) commandResponses.push({ commandKey, status: response.status(),
+      httpAttemptId: request.headers()['x-request-id'],
       applicationRequestId: response.headers()['x-application-request-id'] })
   })
   await sellerContext.tracing.start({ screenshots: true, snapshots: true, sources: true })

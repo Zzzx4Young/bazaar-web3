@@ -86,18 +86,19 @@ export class BackendError extends Error {
 }
 export async function backendRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const requestId = globalThis.crypto?.randomUUID?.()
+  const headers = new Headers(init?.headers)
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json')
+  if (init?.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  // HTTP attempt IDs belong to this boundary, independently of command keys.
+  headers.delete('X-Request-Id')
+  if (requestId) headers.set('X-Request-Id', requestId)
   let response: Response
   try {
     response = await fetch(`${API_BASE}${path}`, {
       ...init,
       credentials: 'include',
       cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-        ...(requestId ? { 'X-Request-Id': requestId } : {}),
-        ...init?.headers
-      }
+      headers
     })
   } catch {
     throw new BackendError('NETWORK_ERROR', 0, requestId ?? null, true)

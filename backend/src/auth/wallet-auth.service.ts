@@ -35,8 +35,8 @@ export class WalletAuthService {
       throw new DomainError('WALLET_UNAVAILABLE')
     }
   }
-  private async session(auth: Authenticated) {
-    const current = await this.auth.authenticate(`bazaar_session=${auth.token}`)
+  private async session(auth: Authenticated, tx: Transaction | PrismaClient = this.client) {
+    const current = await this.auth.authenticate(`bazaar_session=${auth.token}`, tx)
     if (current.account.id !== auth.account.id || current.account.role !== 'participant')
       throw new DomainError('FORBIDDEN')
     return current
@@ -95,9 +95,9 @@ export class WalletAuthService {
     return row
   }
 
-  async current(auth: Authenticated) {
-    await this.session(auth)
-    const row = await this.client.walletIdentity.findUnique({ where: { accountId_chainId: {
+  async current(auth: Authenticated, tx: Transaction | PrismaClient = this.client) {
+    await this.session(auth, tx)
+    const row = await tx.walletIdentity.findUnique({ where: { accountId_chainId: {
       accountId: auth.account.id, chainId: this.options.chainId } } })
     return this.ledger.assertProjection({ accountId: auth.account.id, chainId: this.options.chainId,
       address: row?.address as EvmAddress | null ?? null, bindingVersion: row?.bindingVersion ?? 0,
@@ -111,10 +111,10 @@ export class WalletAuthService {
       throw new DomainError('INVALID_INPUT')
     const wallet = normalizeWalletAddress(address)
     const passwordHash = await this.auth.verifyWalletPassword(auth, password, ip)
-    const state = await this.current(auth)
     const requestHash = this.request(auth, 'reauth', key)
     return this.client.$transaction(async (tx) => {
       await this.lock(tx, auth.account.id, auth)
+      const state = await this.current(auth, tx)
       const credential = await tx.accountCredential.findUnique({ where: { accountId: auth.account.id } })
       if (credential?.passwordHash !== passwordHash) throw new DomainError('INVALID_CREDENTIALS')
       const prior = await tx.walletChallenge.findUnique({ where: { requestHash } })
@@ -148,7 +148,7 @@ export class WalletAuthService {
         return { ...this.view(prior), typedData: this.typedData(prior) }
       }
       const proof = await this.valid(await tx.walletChallenge.findUnique({ where: { id: proofId } }), auth, 'reauth')
-      const state = await this.current(auth)
+      const state = await this.current(auth, tx)
       if (proof.consumedAt || proof.purpose !== purpose || proof.wallet !== wallet ||
         proof.bindingVersion !== state.bindingVersion ||
         (purpose !== 'bind' && state.address !== wallet)) throw new DomainError('INVALID_CREDENTIALS')
@@ -171,10 +171,10 @@ export class WalletAuthService {
     await this.session(auth)
     if (!['bind', 'unbind', 'payout'].includes(purpose)) throw new DomainError('INVALID_INPUT')
     const wallet = normalizeWalletAddress(address)
-    const state = await this.current(auth)
     const requestHash = this.request(auth, `provider_${provider}`, key)
     return this.client.$transaction(async tx => {
       await this.lock(tx, auth.account.id, auth)
+      const state = await this.current(auth, tx)
       const prior = await tx.walletChallenge.findUnique({ where: { requestHash } })
       if (prior) {
         this.sameIntent(prior, purpose, wallet)
@@ -202,7 +202,7 @@ export class WalletAuthService {
       if (!row || ![`provider_${provider}`, 'reauth'].includes(row.kind) ||
         (row.payload as Prisma.JsonObject).provider !== provider) throw new DomainError('INVALID_CREDENTIALS')
       await this.valid(row, auth, row.kind)
-      const state = await this.current(auth)
+      const state = await this.current(auth, tx)
       if (state.bindingVersion !== row.bindingVersion) throw new DomainError('INVALID_CREDENTIALS')
       return work(tx, row)
     })

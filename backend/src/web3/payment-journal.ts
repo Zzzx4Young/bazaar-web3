@@ -1,4 +1,5 @@
 import { ledgerTransaction } from '../auth/ledger-witness.js'
+import { orderTerms } from './web3-policy.js'
 import { deploymentDigest } from './escrow-projector.js'
 import { RefundJournal, validateRefundExit, type RefundExit } from './refund-journal.js'
 import {
@@ -32,7 +33,13 @@ export interface PaymentJournal {
   assertBusinessBasis?(business: PrismaClient, scope: string): Promise<void>
   assertHistoricalRefund?(record: IssuanceRecord): Promise<void>
   assertUnfundedSuccessor?(record: IssuanceRecord, state: VerifiedIntentState): Promise<void>
+  bindOrderEpoch?(
+    record: IssuanceRecord,
+    initialIntentId: string,
+    replacementEpoch?: string
+  ): Promise<IssuanceRecord>
   authorize(record: IssuanceRecord): Promise<void>
+  prepareReconciliation(record: IssuanceRecord): Promise<void>
   resolve(
     record: IssuanceRecord,
     outcome: 'invalid' | 'funded',
@@ -344,15 +351,74 @@ export class PostgresPaymentJournal implements PaymentJournal {
   }
   private async head(tx: Transaction, r: IssuanceRecord) {
     await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${r.scope + ':' + r.listingId}, 0))`
-    const [meta] = await tx.$queryRaw<
-      { recoveryEpoch: string }[]
-    >`SELECT "recoveryEpoch" FROM "WalletLedgerMeta" WHERE "singleton" = true`
-    if (meta.recoveryEpoch !== r.recoveryEpoch) throw new DomainError('WALLET_UNAVAILABLE')
     const [head] = await tx.$queryRaw<{ intentId: string; stockId: string }[]>`
       SELECT * FROM "PaymentLedgerHead" WHERE "scope" = ${r.scope} AND "listingId" = ${r.listingId}::uuid`
     return head
   }
+  // Order terms retain their origin epoch. A later issuance has its own epoch
+  // in the independent journal; never infer that authority from a restored DB.
+  async bindOrderEpoch(
+    r: IssuanceRecord,
+    initialIntentId: string,
+    replacementEpoch?: string
+  ): Promise<IssuanceRecord> {
+    return this.transaction(async (tx) => {
+      const head = await this.head(tx, r)
+      const [meta] = await tx.$queryRaw<
+        { recoveryEpoch: string }[]
+      >`SELECT "recoveryEpoch" FROM "WalletLedgerMeta" WHERE "singleton"=true`
+      if (meta.recoveryEpoch === r.recoveryEpoch) return r
+      const ids = [initialIntentId, r.id, r.previousIntentId].filter(
+        (id): id is string => !!id
+      )
+      const records = await tx.$queryRaw<
+        IssuanceRecord[]
+      >`SELECT "id","orderId","listingId","stockId","scope","digest","termsHash","recoveryEpoch","permit","previousIntentId" FROM "PaymentLedgerIntent" WHERE "id"=ANY(${ids}::uuid[])`
+      const original = records.find((i) => i.id === initialIntentId)
+      const sameOrder = (i: IssuanceRecord) =>
+        i.orderId === r.orderId &&
+        i.listingId === r.listingId &&
+        i.stockId === r.stockId &&
+        i.scope === r.scope &&
+        i.termsHash === r.termsHash &&
+        isDeepStrictEqual(orderTerms(i.permit), orderTerms(r.permit))
+      if (!original || original.recoveryEpoch !== r.recoveryEpoch || !sameOrder(original))
+        throw new DomainError('WALLET_UNAVAILABLE')
+      const issued = records.find((i) => i.id === r.id)
+      if (issued) {
+        if (!isDeepStrictEqual(issued, { ...r, recoveryEpoch: issued.recoveryEpoch }))
+          throw new DomainError('WALLET_UNAVAILABLE')
+        return issued
+      }
+      // Only a new replacement of this exact historical order can be admitted
+      // into the current epoch, with a capability from the live replacement path.
+      // Never upgrade an unknown intent found in the restored business database.
+      // Its predecessor must already be independently invalid.
+      if (replacementEpoch !== meta.recoveryEpoch) throw new DomainError('WALLET_UNAVAILABLE')
+      const predecessor = records.find((i) => i.id === r.previousIntentId)
+      const [ended] = await tx.$queryRaw<
+        { outcome: string }[]
+      >`SELECT "outcome" FROM "PaymentLedgerResolution" WHERE "intentId"=${r.previousIntentId}::uuid`
+      if (
+        !predecessor ||
+        !sameOrder(predecessor) ||
+        ended?.outcome !== 'invalid' ||
+        head?.intentId !== predecessor.id ||
+        head.stockId !== r.stockId
+      )
+        throw new DomainError('WALLET_UNAVAILABLE')
+      return { ...r, recoveryEpoch: meta.recoveryEpoch }
+    })
+  }
   async authorize(r: IssuanceRecord) {
+    return this.ensureIssuance(r, false)
+  }
+  // Reconciliation may repair a business projection after the independent decision
+  // committed first. This never grants signing authority or changes that decision.
+  async prepareReconciliation(r: IssuanceRecord) {
+    return this.ensureIssuance(r, true)
+  }
+  private async ensureIssuance(r: IssuanceRecord, allowResolved: boolean) {
     await this.transaction(async (tx) => {
       const head = await this.head(tx, r)
       const [prior] = await tx.$queryRaw<
@@ -363,10 +429,19 @@ export class PostgresPaymentJournal implements PaymentJournal {
         const resolutions = await tx.$queryRaw<
           { id: number }[]
         >`SELECT 1 FROM "PaymentLedgerResolution" WHERE "intentId" = ${r.id}::uuid`
-        if (!isDeepStrictEqual(prior, r) || head?.intentId !== r.id || resolutions.length)
+        if (
+          !isDeepStrictEqual(prior, r) ||
+          head?.intentId !== r.id ||
+          head.stockId !== r.stockId ||
+          (!allowResolved && resolutions.length)
+        )
           throw new DomainError('WALLET_UNAVAILABLE')
         return
       }
+      const [meta] = await tx.$queryRaw<
+        { recoveryEpoch: string }[]
+      >`SELECT "recoveryEpoch" FROM "WalletLedgerMeta" WHERE "singleton"=true`
+      if (meta.recoveryEpoch !== r.recoveryEpoch) throw new DomainError('WALLET_UNAVAILABLE')
       if (head) {
         const [ended] = await tx.$queryRaw<
           { outcome: string }[]
@@ -421,9 +496,9 @@ export class PostgresPaymentJournal implements PaymentJournal {
     await this.transaction(async (tx) => {
       const head = await this.head(tx, r)
       const [issued] = await tx.$queryRaw<
-        { digest: string }[]
-      >`SELECT "digest" FROM "PaymentLedgerIntent" WHERE "id" = ${r.id}::uuid`
-      if (head?.intentId !== r.id || issued?.digest !== r.digest)
+        IssuanceRecord[]
+      >`SELECT "id","orderId","listingId","stockId","scope","digest","termsHash","recoveryEpoch","permit","previousIntentId" FROM "PaymentLedgerIntent" WHERE "id" = ${r.id}::uuid`
+      if (head?.intentId !== r.id || head.stockId !== r.stockId || !isDeepStrictEqual(issued, r))
         throw new DomainError('WALLET_UNAVAILABLE')
       const [old] = await tx.$queryRaw<
         { outcome: string }[]

@@ -140,6 +140,10 @@ npm run test:recovery:publication
 npm run test:recovery:services
 ```
 
+### 受保护恢复与请求追踪说明
+- **两阶段受保护恢复**：配置签名钱包检查点时，旧 `--confirm-isolated-restore` 入口拒绝执行。须先执行 `--prepare-authorized-restore BACKUP_UUID PLAN_FILE UNSIGNED_FILE` 完成耗时恢复，再由保管身份审核并对原计划签发最长 300 秒、一次性、专用于 epoch 过渡的授权，最后执行 `--complete-authorized-restore RUN_UUID PLAN_FILE GRANT_FILE`。`WEB3_EPOCH_RESTORE_CONFIG_FILE` 仅包含恢复身份可读的绑定配置（不含保管私钥）；消费证明通过可信监督进程预连接的继承 `fd 3` 从不同 UID 的保管进程单次获取。
+- **请求追踪与命令幂等拆分**：后端每次独立生成 UUID v4 作为 `X-Application-Request-Id` / `X-Request-Id`，不受客户端同名头覆盖且与 `Idempotency-Key` 独立。Next.js `/api` route handler 将 `X-Forwarded-For` 固定为 `127.0.0.1` 并附带 proxy UUID；`./start.sh` 与浏览器 fixture 显式配置 `TRUSTED_PROXY_CIDRS=127.0.0.1/32`，其余启动方式默认不信任（记录 `proxyRequestId: null`）。
+
 > **阶段边界**：当前 Web3 托管仅完成本地隔离验证。公开 Sepolia 部署、真实外部 RPC/钱包扩展、独立异机保管与完整 RPO/RTO（`targetsMet=false`）仍待验收。历史本地验收证据保存在本地 `docs/superpowers/handoffs/`（例如 `docs/superpowers/handoffs/2026-11-16-independent-stage-review/historical-evidence/`）。
 
 ---

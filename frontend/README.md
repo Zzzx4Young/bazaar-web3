@@ -56,7 +56,7 @@ npm run dev
 ```
 
 - Opens at `http://localhost:3000/zh-CN`.
-- Proxies `/api` to `BACKEND_ORIGIN` (default `http://127.0.0.1:3001`). The backend's `APP_ORIGIN` must match the browser origin.
+- Proxies `/api` to `BACKEND_ORIGIN` (default `http://127.0.0.1:3001`). The backend's `APP_ORIGIN` must match the browser origin. Each HTTP attempt generates an independent `X-Request-Id` UUID while explicit command retries reuse `Idempotency-Key`; the proxy rejects malformed `Connection` tokens (`400 INVALID_INPUT` from clients, `502 UNAVAILABLE` from upstreams) and passes normal application errors through.
 - Login forms do not prefill credentials.
 - Production build: `npm run build && npm run start`. **Stop `npm run dev` before building or running Alpha/V2 browser E2E** because both share `.next`.
 - Code formatting: `npm run format`.

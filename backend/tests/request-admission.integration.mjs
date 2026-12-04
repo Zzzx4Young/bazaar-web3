@@ -73,15 +73,16 @@ test('saturated database requests reject excess HTTP work and preserve liveness 
     assert.deepEqual(excess.json(), {
       code: 'OVERLOADED',
       retryable: true,
-      requestId: 'excess-request'
+      requestId: excess.headers['x-request-id']
     })
     assert.equal(excess.headers['cache-control'], 'no-store')
-    assert.equal(excess.headers['x-request-id'], 'excess-request')
+    assert.notEqual(excess.headers['x-request-id'], 'excess-request')
+    assert.match(excess.headers['x-request-id'], /^[0-9a-f-]{36}$/)
     assert.equal((await post('/api/health/live', 'live')).statusCode, 200)
     assert.ok((await Promise.all(waiting)).every((response) => response.statusCode === 200))
     assert.equal((await post('/api/listings/home', 'recovered')).statusCode, 200)
     assert.ok(
-      logs.some((entry) => entry.requestId === 'excess-request' && entry.errorCode === 'OVERLOADED')
+      logs.some((entry) => entry.requestId === excess.headers['x-request-id'] && entry.errorCode === 'OVERLOADED')
     )
   } finally {
     await Promise.allSettled(pending)

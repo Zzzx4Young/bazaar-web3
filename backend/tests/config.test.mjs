@@ -131,3 +131,14 @@ test('reads a database URL from a secret file without allowing ambiguous input',
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test('S-01: disabled Web3 ignores leftover private-file and lifecycle config files', () => {
+  for (const WEB3_ENABLED of ['0', undefined]) {
+    const config = readConfig({ DATABASE_URL, WEB3_ENABLED,
+      PRIVATE_FILE_CONFIG_FILE: '/missing-disabled-private-config.json',
+      PRIVATE_LIFECYCLE_CONFIG_FILE: '/missing-disabled-lifecycle-config.json' })
+    assert.equal(config.web3, null)
+    assert.equal(config.privateFiles, null)
+    assert.equal(config.privateLifecycle, null)
+  }
+})

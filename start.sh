@@ -160,7 +160,10 @@ media_env=(
   GARAGE_COLD_ACCESS_KEY_ID_FILE="$repo_root/infra/.secrets/garage-app/cold_access_key_id"
   GARAGE_COLD_SECRET_KEY_FILE="$repo_root/infra/.secrets/garage-app/cold_secret_key"
 )
+# The local Next server connects to the API on 127.0.0.1. Explicitly trust that
+# peer for forwarded metadata; keep the general backend default untrusted.
 dev_email_env=(
+  TRUSTED_PROXY_CIDRS=127.0.0.1/32
   NODE_ENV=development
   EMAIL_CODE_HMAC_KEY_FILE="$repo_root/backend/.tmp/dev-email-key"
   EMAIL_CODE_DEV_INBOX_FILE="$repo_root/backend/.tmp/dev-email-inbox"

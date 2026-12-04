@@ -3,7 +3,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
-import { generateKeyPairSync, randomBytes, randomUUID, createHash, sign } from 'node:crypto'
+import { generateKeyPairSync, randomBytes, randomUUID, createHash, sign, verify } from 'node:crypto'
 import { mkdtemp, mkdir, writeFile, readFile, rm, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -80,6 +80,87 @@ test('encrypted snapshots precede signed vector; lost receipt retry returns iden
   for (const folder of await readdir(options.directory)) {
     const body = await readFile(join(options.directory, folder, 'records.enc'))
     assert.equal(body.includes(Buffer.from(one.records.WalletLedgerMeta[0])), false)
+  }
+})
+
+async function publishedConsumption(t) {
+  const f = await fixture(t)
+  const { consumptionPublication } = await import('../dist/auth/recovery-consumption-checkpoint.js')
+  const receipt = {
+    version: 1,
+    status: 'consumed',
+    environmentId: f.options.environmentId,
+    nonce: randomUUID(),
+    recoveryId: randomUUID(),
+    checkpointHash: 'a'.repeat(64),
+    authorizationHash: 'b'.repeat(64),
+    configurationVersion: f.options.configurationVersion,
+    consumedAt: new Date().toISOString()
+  }
+  await f.store.publish(f.entry(0))
+  const entry = consumptionPublication(receipt)
+  const published = await f.store.publish(entry)
+  return { ...f, receipt, entry, published }
+}
+
+test('epoch proof: export only the authenticated consumption entry and its signed checkpoint', async (t) => {
+  const { store, options, receipt, entry, published } = await publishedConsumption(t)
+  const { stable } = await import('../dist/web3/chain-observer.js')
+  const proof = await store.recoveryConsumptionProof(receipt.nonce)
+  assert.deepEqual(proof.entry, entry)
+  assert.deepEqual(proof.document.payload, published.checkpoint)
+  assert.equal(proof.checkpointHash, published.checkpointHash)
+  assert.deepEqual(JSON.parse(proof.documentBytes), proof.document)
+  assert.equal(createHash('sha256').update(proof.documentBytes).digest('hex'), proof.checkpointHash)
+  assert.equal(
+    verify(
+      null,
+      Buffer.from('bazaar-recovery-publication-v1\n' + stable(proof.document.payload)),
+      await readFile(options.publicKeyFile),
+      Buffer.from(proof.document.signature, 'base64')
+    ),
+    true
+  )
+  assert.deepEqual(Object.keys(proof).sort(), ['checkpointHash', 'document', 'documentBytes', 'entry'])
+  assert.deepEqual(Object.keys(proof.entry.records), ['RecoveryAuthorizationReceipt'])
+  assert.equal(JSON.stringify(proof).includes('WalletLedgerMeta'), false)
+  assert.equal(JSON.stringify(proof).includes(options.encryptionKey.toString('hex')), false)
+  assert.deepEqual(await store.recoveryConsumptionProof(receipt.nonce), proof)
+})
+
+test('epoch proof: missing or malformed nonce and altered custody material are rejected', async (t) => {
+  const { store, receipt, options } = await publishedConsumption(t)
+  await assert.rejects(store.recoveryConsumptionProof(randomUUID()), /CONSUMPTION_PROOF_MISSING/)
+  const wallet = (await store.recover()).entries.find((entry) => entry.namespace === 'wallet')
+  await assert.rejects(store.recoveryConsumptionProof(wallet.ledgerId), /CONSUMPTION_PROOF_MISSING/)
+  await assert.rejects(store.recoveryConsumptionProof(undefined), /INVALID_CONSUMPTION_NONCE/)
+  await assert.rejects(store.recoveryConsumptionProof('../checkpoint-000000000001'), /INVALID_CONSUMPTION_NONCE/)
+  const file = join(options.directory, 'checkpoint-000000000001', 'checkpoint.json')
+  const document = JSON.parse(await readFile(file, 'utf8'))
+  document.signature = 'A'.repeat(86) + '=='
+  await writeFile(file, JSON.stringify(document))
+  await assert.rejects(store.recoveryConsumptionProof(receipt.nonce), /PUBLICATION_SIGNATURE/)
+})
+
+test('epoch proof: checkpoint replacement after chain validation cannot change the exported proof', async (t) => {
+  const { store, receipt, options } = await publishedConsumption(t)
+  const file = join(options.directory, 'checkpoint-000000000001', 'checkpoint.json')
+  const original = fsPromises.open
+  let reads = 0
+  fsPromises.open = async (path, ...args) => {
+    if (path === file && ++reads === 2) {
+      const document = JSON.parse(await readFile(file, 'utf8'))
+      document.signature = 'A'.repeat(86) + '=='
+      await writeFile(file, JSON.stringify(document))
+    }
+    return original(path, ...args)
+  }
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(store.recoveryConsumptionProof(receipt.nonce), /CONSUMPTION_PROOF_MISMATCH/)
+  } finally {
+    fsPromises.open = original
+    syncBuiltinESMExports()
   }
 })
 test('conflicting sequence, skipped sequence and foreign environment cannot advance custody', async (t) => {

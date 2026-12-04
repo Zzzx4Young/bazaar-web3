@@ -140,6 +140,10 @@ npm run test:recovery:publication
 npm run test:recovery:services
 ```
 
+### Protected Recovery & Request Telemetry Notes
+- **Protected two-phase recovery**: When signed wallet checkpoints are configured, the legacy `--confirm-isolated-restore` entry point is rejected. Run `--prepare-authorized-restore BACKUP_UUID PLAN_FILE UNSIGNED_FILE` first; after the custodian reviews and issues a one-shot epoch-transition grant (max 300s TTL), run `--complete-authorized-restore RUN_UUID PLAN_FILE GRANT_FILE`. `WEB3_EPOCH_RESTORE_CONFIG_FILE` holds restore-readable binding metadata (no custody private key); consumption proofs are obtained over inherited `fd 3` from a distinct-UID custodian process.
+- **Request tracing vs. command idempotency**: The backend always generates a fresh UUID v4 for `X-Application-Request-Id` / `X-Request-Id` independent of `Idempotency-Key`. The Next.js `/api` route handler overwrites `X-Forwarded-For` to `127.0.0.1` and attaches a proxy UUID; `./start.sh` and browser fixtures explicitly set `TRUSTED_PROXY_CIDRS=127.0.0.1/32` while other deployments default to untrusted (`proxyRequestId: null`).
+
 > **Stage Boundary**: Web3 escrow is verified in local isolated environments only. Public Sepolia deployment, real external RPC/wallet extensions, independent off-host custody, and full RPO/RTO (`targetsMet=false`) remain pending. Historical local evidence bundles are preserved in local `docs/superpowers/handoffs/` (for example `docs/superpowers/handoffs/2026-11-16-independent-stage-review/historical-evidence/`).
 
 ---

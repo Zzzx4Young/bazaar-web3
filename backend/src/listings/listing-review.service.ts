@@ -3,6 +3,7 @@ import { type PrismaClient } from '../generated/prisma/client.js'
 import { DomainError } from '../common/domain-error.js'
 import { idInput, objectInput, textInput } from '../common/input.js'
 import { transact } from '../database/transaction.js'
+import { versionTestnetPrice } from '../web3/testnet-price.js'
 import { OrderCommands } from '../orders/order-commands.js'
 import { lockListing } from './listing-lock.js'
 import { commitmentVersion, publicSourceUrl } from './product-commitment.js'
@@ -121,6 +122,7 @@ export class ListingReviewService {
           reason
         }
       })
+      await versionTestnetPrice(tx, listing, listing.version + 1)
       await tx.listing.update({
         where: { id },
         data: {
@@ -133,7 +135,12 @@ export class ListingReviewService {
         }
       })
       const orders = await tx.order.findMany({
-        where: { listingId: id, status: { in: openStatuses }, transactionPausedAt: null },
+        where: {
+          listingId: id,
+          settlementMode: 'simulated',
+          status: { in: openStatuses },
+          transactionPausedAt: null
+        },
         select: { id: true, status: true }
       })
       if (orders.length > 0) {
@@ -190,7 +197,11 @@ export class ListingReviewService {
   async sourceResponse(actor: ReviewActor, rawId: string, body: unknown) {
     if (actor.role !== 'participant') throw new DomainError('FORBIDDEN')
     const id = idInput(rawId)
-    const input = objectInput(body, ['explanation', 'sourceUrl', 'creationProcess'], ['explanation'])
+    const input = objectInput(
+      body,
+      ['explanation', 'sourceUrl', 'creationProcess'],
+      ['explanation']
+    )
     const explanation = textInput(input.explanation, 2000)
     const sourceUrl = input.sourceUrl === undefined ? null : publicSourceUrl(input.sourceUrl)
     const creationProcess =
@@ -299,6 +310,7 @@ export class ListingReviewService {
           reason
         }
       })
+      await versionTestnetPrice(tx, listing, listing.version + 1)
       await tx.listing.update({
         where: { id },
         data: {
@@ -310,7 +322,12 @@ export class ListingReviewService {
       })
       if (next === 'clear') {
         const orders = await tx.order.findMany({
-          where: { listingId: id, status: { in: openStatuses }, transactionPausedAt: { not: null } },
+          where: {
+            listingId: id,
+            settlementMode: 'simulated',
+            status: { in: openStatuses },
+            transactionPausedAt: { not: null }
+          },
           select: { id: true, status: true }
         })
         if (orders.length > 0) {
@@ -339,8 +356,7 @@ export class ListingReviewService {
     const id = idInput(rawId)
     const listing = await this.client.listing.findUnique({ where: { id } })
     if (!listing) throw new DomainError('NOT_FOUND')
-    if (actor.role !== 'admin' && actor.id !== listing.sellerId)
-      throw new DomainError('FORBIDDEN')
+    if (actor.role !== 'admin' && actor.id !== listing.sellerId) throw new DomainError('FORBIDDEN')
     const events = await this.client.listingReviewEvent.findMany({
       where: { listingId: id },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],

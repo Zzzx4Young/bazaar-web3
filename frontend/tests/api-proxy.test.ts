@@ -71,6 +71,8 @@ test('application 500 stays application 500 with distinct IDs; redirects/cookies
     authorization?: string
     origin?: string
     forwardedHost?: string
+    forwardedFor?: string
+    forwardedProto?: string
   } = {}
   const appId = '12345678-1234-4234-8234-123456789abc'
   const origin = await listen(
@@ -85,7 +87,9 @@ test('application 500 stays application 500 with distinct IDs; redirects/cookies
         cookie: req.headers.cookie,
         authorization: req.headers.authorization,
         origin: req.headers.origin,
-        forwardedHost: req.headers['x-forwarded-host'] as string
+        forwardedHost: req.headers['x-forwarded-host'] as string,
+        forwardedFor: req.headers['x-forwarded-for'] as string,
+        forwardedProto: req.headers['x-forwarded-proto'] as string
       }
       res.writeHead(req.url?.includes('redirect') ? 302 : 500, {
         'x-request-id': appId,
@@ -105,6 +109,8 @@ test('application 500 stays application 500 with distinct IDs; redirects/cookies
         headers: {
           'x-request-id': 'spoof',
           'x-proxy-request-id': 'spoof',
+          'x-forwarded-for': '198.51.100.1',
+          'x-forwarded-proto': 'https',
           cookie: 'session=secret',
           authorization: 'Bearer secret',
           origin: 'http://front'
@@ -122,6 +128,8 @@ test('application 500 stays application 500 with distinct IDs; redirects/cookies
     expect(seen.authorization).toBe('Bearer secret')
     expect(seen.origin).toBe('http://front')
     expect(seen.forwardedHost).toBe('front')
+    expect(seen.forwardedFor).toBe('127.0.0.1')
+    expect(seen.forwardedProto).toBe('http')
     expect(JSON.stringify(logs)).not.toContain('secret')
     expect(seen.proxyId).toBe(res.headers.get('x-proxy-request-id'))
     expect(res.headers.get('x-request-id')).toBe(appId)
@@ -312,45 +320,235 @@ test('real proxy failures and application errors preserve the parser contract an
   expect(JSON.stringify(logs)).not.toContain('STATE_CONFLICT')
 })
 
-test('client-aborted requests return 499 ABORTED instead of logging a 502 upstream outage', async () => {
+ test.each(['bad header', 'bad:header', 'good, bad/header', 'good, bad@header'])(
+  'invalid client Connection token %s returns nonretryable 400 before contacting upstream', async connection => {
+    let calls = 0
+    const origin = await listen(createServer((_req, res) => { calls++; res.end('ok') }))
+    const logs: unknown[] = []
+    const res = await proxyApiRequest(new Request('http://front/api/orders?secret=PRIVATE', {
+      method: 'POST', headers: { connection, cookie: 'PRIVATE' }, body: 'PRIVATE'
+    }), origin, e => logs.push(e))
+    expect(res.status).toBe(400)
+    expect(calls).toBe(0)
+    expect(await res.json()).toEqual({ code: 'INVALID_INPUT', retryable: false,
+      requestId: res.headers.get('x-proxy-request-id') })
+    expect(logs[0]).toMatchObject({ status: 400, statusSource: 'proxy', applicationRequestId: null })
+    expect(logs[0]).not.toHaveProperty('failure')
+    expect(JSON.stringify(logs)).not.toContain('PRIVATE')
+  })
+
+test('valid Connection nominations strip case-insensitively on both legs', async () => {
+  const origin = await listen(createServer((req, res) => {
+    expect(req.headers['x-remove']).toBeUndefined()
+    res.writeHead(409, { connection: 'X-Remove, close', 'x-remove': 'PRIVATE',
+      'content-type': 'application/json' })
+    res.end('{"code":"STATE_CONFLICT","retryable":false}')
+  }))
+  const res = await proxyApiRequest(new Request('http://front/api/orders', {
+    headers: { connection: 'X-Remove, , keep-alive', 'x-remove': 'PRIVATE' }
+  }), origin, () => {})
+  expect(res.status).toBe(409)
+  expect(res.headers.get('x-remove')).toBeNull()
+  expect(res.headers.get('connection')).toBeNull()
+  expect(await res.json()).toEqual({ code: 'STATE_CONFLICT', retryable: false })
+})
+
+test('invalid upstream Connection is a classified upstream 502, without TypeError diagnostics', async () => {
+  const origin = await listen(createServer((_req, res) => {
+    res.writeHead(200, { connection: 'bad header', 'x-secret': 'PRIVATE' })
+    res.end('PRIVATE')
+  }))
+  const logs: unknown[] = []
+  const res = await proxyApiRequest(new Request('http://front/api/orders'), origin, e => logs.push(e))
+  expect(res.status).toBe(502)
+  expect(await res.json()).toEqual({ code: 'UNAVAILABLE', retryable: true,
+    requestId: res.headers.get('x-proxy-request-id') })
+  expect(logs[0]).toMatchObject({ statusSource: 'upstream', applicationRequestId: null })
+  expect(logs[0]).not.toHaveProperty('failure')
+  expect(JSON.stringify(logs)).not.toContain('PRIVATE')
+})
+
+test('client abort returns attributable nonretryable 499 without an upstream outage', async () => {
   const controller = new AbortController()
   const logs: unknown[] = []
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (_url, options) => {
-      controller.abort()
-      throw options?.signal?.reason ?? new DOMException('Aborted', 'AbortError')
-    })
-  )
+  vi.stubGlobal('fetch', async (_url: URL, options: RequestInit) => {
+    controller.abort(new Error('PRIVATE abort reason'))
+    throw options.signal?.reason
+  })
   const response = await proxyApiRequest(
     new Request('http://front/api/web3/config', { signal: controller.signal }),
     'http://upstream',
     (entry) => logs.push(entry)
   )
   expect(response.status).toBe(499)
+  expect(response.headers.get('x-status-source')).toBe('proxy')
+  expect(response.headers.get('x-application-request-id')).toBeNull()
+  expect(response.headers.get('x-request-id')).toBe(response.headers.get('x-proxy-request-id'))
+  expect(await response.json()).toEqual({
+    code: 'ABORTED',
+    retryable: false,
+    requestId: response.headers.get('x-proxy-request-id')
+  })
   expect(logs[0]).toMatchObject({
     status: 499,
     statusSource: 'proxy',
+    applicationRequestId: null,
     failure: { class: 'AbortError', codes: ['ABORT_ERR'] }
   })
-  expect(await response.json()).toMatchObject({ code: 'ABORTED', retryable: false })
+  expect(JSON.stringify(logs)).not.toContain('PRIVATE')
 })
 
-test('204 null-body upstream responses succeed even if a non-null empty stream is attached', async () => {
-  const cancel = vi.fn(async () => {})
+test.each([204, 205, 304])(
+  'null-body status %s cancels attached streams and releases timers',
+  async (status) => {
+    vi.useFakeTimers()
+    let cancelled = 0
+    const appId = '12345678-1234-4234-8234-123456789abc'
+    // Fetch normally returns null here; tolerate adapters attaching an empty stream too.
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled++
+      }
+    })
+    vi.stubGlobal('fetch', async () => ({
+      status,
+      body,
+      headers: new Headers({
+        'x-application-request-id': appId,
+        'set-cookie': 'session=retained; HttpOnly',
+        'content-encoding': 'gzip',
+        'content-length': '0'
+      })
+    }))
+    const logs: unknown[] = []
+    const response = await proxyApiRequest(
+      new Request('http://front/api/empty'),
+      'http://upstream',
+      (entry) => logs.push(entry)
+    )
+    expect(response.status).toBe(status)
+    expect(response.body).toBeNull()
+    expect(await response.text()).toBe('')
+    expect(cancelled).toBe(1)
+    expect(response.headers.get('x-request-id')).toBe(appId)
+    expect(response.headers.get('x-status-source')).toBe('application')
+    expect(response.headers.getSetCookie()).toEqual(['session=retained; HttpOnly'])
+    expect(response.headers.get('content-encoding')).toBeNull()
+    expect(response.headers.get('content-length')).toBeNull()
+    expect(logs[0]).toMatchObject({
+      status,
+      applicationRequestId: appId,
+      statusSource: 'application'
+    })
+    expect(vi.getTimerCount()).toBe(0)
+  }
+)
+
+test.each([204, 205, 304])(
+  'null-body status %s survives a rejected stream cancellation',
+  async (status) => {
+    vi.useFakeTimers()
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        return Promise.reject(new Error('PRIVATE'))
+      }
+    })
+    vi.stubGlobal('fetch', async () => ({ status, body, headers: new Headers() }))
+    const response = await proxyApiRequest(
+      new Request('http://front/api/empty'),
+      'http://upstream',
+      () => {}
+    )
+    expect(response.status).toBe(status)
+    expect(response.body).toBeNull()
+    expect(vi.getTimerCount()).toBe(0)
+  }
+)
+
+test('known invalid client Connection takes precedence over an already aborted request', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const logs: unknown[] = []
+  const response = await proxyApiRequest(
+    new Request('http://front/api/orders', {
+      signal: controller.signal,
+      headers: { connection: 'bad header' }
+    }),
+    'http://upstream',
+    (entry) => logs.push(entry)
+  )
+  expect(response.status).toBe(400)
+  expect(await response.json()).toEqual({
+    code: 'INVALID_INPUT',
+    retryable: false,
+    requestId: response.headers.get('x-proxy-request-id')
+  })
+  expect(fetch).not.toHaveBeenCalled()
+  expect(logs[0]).not.toHaveProperty('failure')
+})
+
+test('known invalid upstream Connection takes precedence over concurrent client abort', async () => {
+  const controller = new AbortController()
+  let cancelled = 0
+  const body = new ReadableStream<Uint8Array>({
+    cancel() {
+      cancelled++
+      controller.abort()
+    }
+  })
+  vi.stubGlobal('fetch', async () => ({
+    status: 200,
+    body,
+    headers: new Headers({ connection: 'bad header' })
+  }))
+  const logs: unknown[] = []
+  const response = await proxyApiRequest(
+    new Request('http://front/api/orders', {
+      signal: controller.signal
+    }),
+    'http://upstream',
+    (entry) => logs.push(entry)
+  )
+  expect(response.status).toBe(502)
+  expect(cancelled).toBe(1)
+  expect(response.headers.get('x-status-source')).toBe('upstream')
+  expect(await response.json()).toEqual({
+    code: 'UNAVAILABLE',
+    retryable: true,
+    requestId: response.headers.get('x-proxy-request-id')
+  })
+  expect(logs[0]).not.toHaveProperty('failure')
+})
+
+test('expired inactivity budget stays a retryable timeout even with a concurrent client abort', async () => {
+  vi.useFakeTimers()
+  const controller = new AbortController()
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => ({
-      status: 204,
-      headers: new Headers({ 'x-application-request-id': '12345678-1234-4234-8234-123456789abc' }),
-      body: { cancel }
-    }))
+    (_url: URL, options: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        options.signal?.addEventListener('abort', () => {
+          controller.abort()
+          reject(options.signal?.reason)
+        })
+      })
   )
-  const response = await proxyApiRequest(
-    new Request('http://front/api/auth/logout', { method: 'POST' }),
+  const logs: unknown[] = []
+  const pending = proxyApiRequest(
+    new Request('http://front/api/orders', { signal: controller.signal }),
     'http://upstream',
-    () => {}
+    (entry) => logs.push(entry)
   )
-  expect(response.status).toBe(204)
-  expect(cancel).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(30_001)
+  const response = await pending
+  expect(response.status).toBe(502)
+  expect(await response.json()).toEqual({
+    code: 'UNAVAILABLE',
+    retryable: true,
+    requestId: response.headers.get('x-proxy-request-id')
+  })
+  expect(logs[0]).toMatchObject({ failure: { class: 'TimeoutError', codes: ['ETIMEDOUT'] } })
+  expect(vi.getTimerCount()).toBe(0)
 })

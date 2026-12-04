@@ -34,13 +34,13 @@ async function rows(tx: Transaction, table: string) {
   }
   return result.sort()
 }
-async function meta(tx: Transaction, namespace: HistoryNamespace) {
+export async function readCheckpointMetadata(tx: Transaction, namespace: HistoryNamespace) {
   const table = namespace === 'wallet' ? 'WalletLedgerMeta' : 'PrivateLedgerMeta'
   const r = await tx.$queryRawUnsafe<{ row: string }[]>(
     `SELECT to_jsonb(t)::text AS row FROM "${table}" t WHERE "singleton"=true`
   )
   if (r.length !== 1) throw new Error('CHECKPOINT_HISTORY_MISMATCH')
-  return hash(table + '\n' + r[0].row)
+  return { value: JSON.parse(r[0].row), digest: hash(table + '\n' + r[0].row) }
 }
 // Called under the witness owner EXCLUSIVE snapshot or the normal witness
 // transaction after fingerprint has fixed PostgreSQL UTC/ISO serialization.
@@ -60,11 +60,11 @@ export async function captureCheckpointHistory(
     version: 1,
     namespace,
     ledgerId,
-    metadataDigest: await meta(tx, namespace),
+    metadataDigest: (await readCheckpointMetadata(tx, namespace)).digest,
     rows: contents
   }
 }
-export async function verifyCheckpointHistory(
+export async function verifyImmutableCheckpointHistory(
   tx: Transaction,
   proof: unknown,
   namespace: HistoryNamespace,
@@ -79,8 +79,7 @@ export async function verifyCheckpointHistory(
     p.namespace !== namespace ||
     p.ledgerId !== ledgerId ||
     !p.rows ||
-    Object.keys(p.rows).sort().join(',') !== [...immutable[namespace]].sort().join(',') ||
-    p.metadataDigest !== (await meta(tx, namespace))
+    Object.keys(p.rows).sort().join(',') !== [...immutable[namespace]].sort().join(',')
   )
     throw new Error('CHECKPOINT_HISTORY_MISMATCH')
   let total = 0
@@ -96,4 +95,18 @@ export async function verifyCheckpointHistory(
     const actual = new Set(await rows(tx, table))
     if (required.some((h) => !actual.has(h))) throw new Error('CHECKPOINT_HISTORY_MISMATCH')
   }
+}
+
+export async function verifyCheckpointHistory(
+  tx: Transaction,
+  proof: unknown,
+  namespace: HistoryNamespace,
+  ledgerId: string
+) {
+  await verifyImmutableCheckpointHistory(tx, proof, namespace, ledgerId)
+  if (
+    (proof as CheckpointHistory).metadataDigest !==
+    (await readCheckpointMetadata(tx, namespace)).digest
+  )
+    throw new Error('CHECKPOINT_HISTORY_MISMATCH')
 }

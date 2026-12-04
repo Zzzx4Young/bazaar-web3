@@ -56,7 +56,7 @@ npm run dev
 ```
 
 - 默认访问 `http://localhost:3000/zh-CN`。
-- `/api` 默认代理到 `BACKEND_ORIGIN`（默认 `http://127.0.0.1:3001`），后端的 `APP_ORIGIN` 须与浏览器访问的 origin 一致。
+- `/api` 默认代理到 `BACKEND_ORIGIN`（默认 `http://127.0.0.1:3001`），后端的 `APP_ORIGIN` 须与浏览器访问的 origin 一致。每次 HTTP 尝试生成独立 `X-Request-Id` UUID，显式重试复用 `Idempotency-Key` 而不复用 HTTP ID；代理拒绝非法 `Connection` token（客户端返回 `400 INVALID_INPUT`，上游返回 `502 UNAVAILABLE`），正常应用错误继续透传。
 - 登录表单不预填测试账号或密码。
 - 生产构建：`npm run build && npm run start`。**构建或执行 Alpha/V2 浏览器验收前请先停止 `npm run dev`**，避免共用 `.next` 目录。
 - 代码格式化：`npm run format`。

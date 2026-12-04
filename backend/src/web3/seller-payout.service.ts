@@ -8,6 +8,7 @@ import type { Authenticated } from '../auth/auth.service.js'
 import { WalletAuthService } from '../auth/wallet-auth.service.js'
 import type { WalletSecurityLedger } from '../auth/wallet-security-ledger.js'
 import type { EvmAddress, Web3Config } from './web3-types.js'
+import { assertChainGate } from './chain-gate.js'
 import { requireTestnetFile } from './testnet-price.js'
 
 export class SellerPayoutService {
@@ -23,6 +24,8 @@ export class SellerPayoutService {
   }
 
   async lockOrderAccounts(tx: Transaction, buyerId: string, listingId: string) {
+    // Always precede business row locks with the chain scope lock.
+    await assertChainGate(tx, this.config, true)
     const hint = await tx.listing.findUnique({ where: { id: listingId }, select: { sellerId: true } })
     if (!hint) throw new DomainError('NOT_FOUND')
     const ids = [buyerId, hint.sellerId].sort()

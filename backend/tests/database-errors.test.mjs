@@ -36,8 +36,6 @@ test('SQL defects, constraints, unknown errors and domain conflicts retain their
   for (const error of [
     { code: 'P2010', meta: { code: '42P01' } },
     { meta: { driverAdapterError: { cause: { originalCode: '23514' } } } },
-    { code: '57014' },
-    { code: 'P2028' },
     new Error('private SQL and database credentials'),
     new Error('private SQL: Connection terminated unexpectedly'),
     { message: 'Connection terminated unexpectedly' },

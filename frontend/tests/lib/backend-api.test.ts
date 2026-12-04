@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BackendError, backendPost, toItem, type BackendListing } from '@/lib/backend-api'
+import { BackendError, backendPost, backendRequest, toItem, type BackendListing } from '@/lib/backend-api'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -105,4 +105,28 @@ it('maps missing and null testnet prices consistently and preserves integer-pric
   const price = { amount: '0.000001', amountAtoms: '1', currency: 'BZTEST' as const,
     decimals: 6 as const, chainId: 11155111, token: '0x' + '1'.repeat(40), escrow: '0x' + '2'.repeat(40) }
   expect(toItem({ ...listing, testnetPrice: price }).testnetPrice).toEqual(price)
+})
+
+it('owns a fresh HTTP attempt UUID despite caller header overrides in every HeadersInit form', async () => {
+  const ids: string[] = []
+  const key = '12345678-1234-4234-8234-123456789abc'
+  for (const headers of [{ 'X-Request-Id': key, 'Idempotency-Key': key },
+    new Headers({ 'x-request-id': key, 'Idempotency-Key': key }),
+    [['x-request-id', key], ['Idempotency-Key', key]] as [string, string][]]) {
+    let sent: string | null = null
+    vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+      const actual = new Headers(init?.headers)
+      sent = actual.get('x-request-id')
+      expect(actual.get('idempotency-key')).toBe(key)
+      throw new TypeError('PRIVATE network data')
+    })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const error = await backendRequest('/orders', { method: 'POST', headers }).catch(e => e)
+      expect(error).toMatchObject({ code: 'NETWORK_ERROR', retryable: true, requestId: sent })
+      expect(sent).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i)
+      expect(sent).not.toBe(key)
+      ids.push(sent!)
+    }
+  }
+  expect(new Set(ids).size).toBe(6)
 })
