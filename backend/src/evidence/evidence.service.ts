@@ -156,6 +156,29 @@ export class EvidenceService {
     )
   }
 
+  private async isPublishedDeliveryReference(
+    tx: Transaction,
+    orderId: string,
+    versionId: string
+  ) {
+    const mappings = await tx.deliveryMapping.findMany({ where: { orderId, versionId } })
+    if (!mappings.length) return false
+    const supplement = await tx.supplementPublication.findFirst({
+      where: { orderId, mappingId: { in: mappings.map((m) => m.id) } }
+    })
+    if (supplement) return true
+    const terms = await tx.paymentOrderTerms.findUnique({ where: { orderId } })
+    const chainOrderId = (terms?.terms as { orderId?: string } | undefined)?.orderId
+    if (!chainOrderId) return false
+    const projection = await tx.escrowProjection.findUnique({
+      where: { scope_chainOrderId: { scope: chainScope(this.config), chainOrderId } }
+    })
+    const data = projection?.data as { credentialId?: string; deliveredAt?: string } | undefined
+    if (!projection || !data?.credentialId || !data.deliveredAt || data.deliveredAt === '0')
+      return false
+    return mappings.some((m) => m.credentialId === data.credentialId)
+  }
+
   private async publish(
     orderId: string,
     actorId: string,
@@ -191,7 +214,7 @@ export class EvidenceService {
         const version = await checkedVersion(tx, orderId, input.versionId, actorId, 'evidence')
         await this.probe(version.objectKey)
       }
-      if (input.deliveryReferenceId)
+      if (input.deliveryReferenceId) {
         await checkedVersion(
           tx,
           orderId,
@@ -199,6 +222,9 @@ export class EvidenceService {
           context.order.sellerId,
           'delivery'
         )
+        if (!(await this.isPublishedDeliveryReference(tx, orderId, input.deliveryReferenceId)))
+          throw new DomainError('STATE_CONFLICT')
+      }
       await assertOrderFilesMutable(tx, orderId)
       await assertReferenceWritable(tx, this.privateLedger, orderId)
       const row = await tx.evidenceRecord.create({

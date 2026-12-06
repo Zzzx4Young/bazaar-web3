@@ -1,5 +1,7 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
+import { decodeFunctionResult, encodeFunctionData, type Hex } from 'viem'
+import { escrowAbi } from '@/lib/web3/escrow-abi'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { useVisiblePolling } from '@/hooks/use-visible-polling'
@@ -99,6 +101,66 @@ function EscrowOrderContent({
     [hash, setHash] = useState('')
   const terminal = delivery.data?.state === 'Released' || delivery.data?.state === 'Refunded'
   useVisiblePolling(delivery.poll, !!account && !terminal, orderRefreshIntervalMs)
+  const session = useAuthStore((s) => s.view?.csrfToken)
+  const [chainRevision, setChainRevision] = useState(0)
+  const [latestDelivery, setLatestDelivery] = useState<boolean | null>(null)
+  // This unfinalized wallet read guides a direct contract action only. It must
+  // never promote the server projection or grant access to private files.
+  useEffect(() => {
+    let active = true
+    setLatestDelivery(null)
+    if (account !== buyerId) return
+    const read = async () => {
+      try {
+        const provider = injectedWallet()
+        const chain = await provider.request({ method: 'eth_chainId' })
+        if (typeof chain !== 'string' || BigInt(chain) !== BigInt(order.chainId)) return
+        const data = await provider.request({
+          method: 'eth_call',
+          params: [
+            {
+              to: order.escrow,
+              data: encodeFunctionData({
+                abi: escrowAbi,
+                functionName: 'orders',
+                args: [order.chainOrderId as Hex]
+              })
+            },
+            'latest'
+          ]
+        })
+        const after = await provider.request({ method: 'eth_chainId' })
+        if (!active || after !== chain || typeof data !== 'string') return
+        const record = decodeFunctionResult({
+          abi: escrowAbi,
+          functionName: 'orders',
+          data: data as Hex
+        })
+        setLatestDelivery(
+          record.state === 2 &&
+            record.buyer.toLowerCase() === order.buyer.toLowerCase() &&
+            record.deliveredAt > 0n &&
+            BigInt(Math.floor(Date.now() / 1000)) < record.deliveredAt + 604800n
+        )
+      } catch {
+        // Unknown latest state is not evidence that a Funded order was delivered.
+      }
+    }
+    void read()
+    return () => {
+      active = false
+    }
+  }, [
+    account,
+    buyerId,
+    session,
+    order.chainId,
+    order.escrow,
+    order.chainOrderId,
+    order.buyer,
+    delivery.data?.state,
+    chainRevision
+  ])
   const [targetState, setTargetState] = useState('')
   const [grant, setGrant] = useState<{ url: string; expiresAt: string } | null>(null)
   const inFlight = useRef(false)
@@ -115,6 +177,8 @@ function EscrowOrderContent({
     if (targetState && delivery.data?.state === targetState) setWaiting(false)
   }, [targetState, delivery.data?.state])
   const reload = () => {
+    setLatestDelivery(null)
+    setChainRevision((v) => v + 1)
     delivery.reload()
     reloadTerms()
   }
@@ -125,7 +189,11 @@ function EscrowOrderContent({
     } catch {
       return
     }
-    const reset = () => setAddress('')
+    const reset = () => {
+      setAddress('')
+      setLatestDelivery(null)
+      setChainRevision((v) => v + 1)
+    }
     p.on?.('accountsChanged', reset)
     p.on?.('chainChanged', reset)
     return () => {
@@ -320,12 +388,13 @@ function EscrowOrderContent({
               {t('accept')}
             </Button>
             <Button
-              disabled={busy || (!!state && state.state !== 'Delivered')}
+              disabled={busy || !(latestDelivery ?? state?.state === 'Delivered')}
               variant="outline"
               onClick={() => run((g) => chainAction('openDispute', g))}
             >
               {t('openDispute')}
             </Button>
+            <p className="text-sm text-muted-foreground">{t('disputeChainHint')}</p>
           </>
         )}
         <div className="flex flex-wrap gap-2">

@@ -138,6 +138,10 @@ export class EmailAuthService {
             verifiedAt: dbNow, verificationSource },
           update: { subject: email, email, verifiedAt: dbNow, verificationSource }
         })
+        await tx.walletChallenge.updateMany({
+          where: { accountId, consumedAt: null, invalidatedAt: null },
+          data: { invalidatedAt: dbNow }
+        })
         await recordIdentityEvent(tx, { accountId, provider: 'email',
           action: !previous ? 'bind' : previous.subject === email ? 'reverify' : 'replace',
           previousSubject: previous?.subject, currentSubject: email,

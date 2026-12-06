@@ -9,6 +9,7 @@ import { isolatedLedger } from './helpers/wallet-ledger.mjs'
 import { readConfig } from '../dist/config.js'
 import { hashPassword } from '../dist/auth/password.js'
 import { createApp } from '../dist/app.js'
+import { AuthService } from '../dist/auth/auth.service.js'
 const origin = 'http://localhost:3000', password = 'Wallet-http-test-password-123'
 async function setup(enabled = true, eoa = async () => {}, options = {}) {
   const db = await sandbox(), security = await isolatedLedger(), f = await fixture(db, 'digital')
@@ -151,3 +152,117 @@ test('T09 Google HTTP: HTML callback uses stored locale and clears cookie; JSON 
   assert.deepEqual(Object.keys(json.json()).sort(),['expiresAt','id'])
  }finally{await t.close()}
 })
+
+// Real SIWE cookie, real guards, real business/independent PostgreSQL. Only the
+// ledger acknowledgement is lost; its transaction and durable writes stay real.
+async function pendingWalletCompletion(t, purpose = 'bind', lost = 'before') {
+  const first = privateKeyToAccount(generatePrivateKey())
+  const proof = await t.post('reauth/password', { purpose: 'bind', address: first.address, password }, t.headers)
+  const action = await t.post('challenge', { proofId: proof.json().id, purpose: 'bind', address: first.address }, t.headers)
+  assert.equal(action.statusCode, 200, action.body)
+  assert.equal((await t.post('consume', { id: action.json().id,
+    signature: await first.signTypedData(action.json().typedData) }, t.headers)).statusCode, 200)
+  const login = (await t.post('login/challenge', { address: first.address })).json()
+  const signedIn = await t.post('login/verify', { id: login.id, message: login.message,
+    signature: await first.signMessage({ message: login.message }) })
+  assert.equal(signedIn.statusCode, 200, signedIn.body)
+  const headers = { cookie: signedIn.headers['set-cookie'].split(';')[0],
+    'x-csrf-token': signedIn.json().csrfToken, 'idempotency-key': randomUUID() }
+  const auth = await t.app.get(AuthService).authenticate(headers.cookie)
+  assert.equal(auth.authMethod, 'wallet_siwe')
+  const target = purpose === 'bind' ? privateKeyToAccount(generatePrivateKey()) : first
+  const reauth = await t.post('reauth/password', { purpose, address: target.address, password }, headers)
+  assert.equal(reauth.statusCode, 200, reauth.body)
+  const c = await t.post('challenge', { proofId: reauth.json().id, purpose, address: target.address }, headers)
+  assert.equal(c.statusCode, 200, c.body)
+  const payload = { id: c.json().id, purpose,
+    ...(purpose === 'bind' ? { signature: await target.signTypedData(c.json().typedData) } : {}) }
+  const commit = t.security.ledger.commit.bind(t.security.ledger)
+  t.security.ledger.commit = async id => {
+    if (lost === 'after') await commit(id)
+    throw new Error('M08 injected lost ledger acknowledgement')
+  }
+  try {
+    const failed = await t.post('consume', { id: payload.id, signature: payload.signature }, headers)
+    assert.ok(failed.statusCode >= 500, failed.body)
+  } finally { t.security.ledger.commit = commit }
+  const row = await t.db.client.session.findUniqueOrThrow({ where: { tokenHash: auth.tokenHash } })
+  assert.ok(row.revokedAt)
+  assert.equal((await t.post('current', {}, headers)).statusCode, 401)
+  assert.equal((await t.post('consume', { id: payload.id, signature: payload.signature }, headers)).statusCode, 401)
+  return { auth, headers, payload, target, first, complete: (body = payload, h = headers) => t.post('complete', body, h) }
+}
+
+for (const purpose of ['bind', 'unbind']) for (const lost of ['before', 'after']) {
+  test(`M08: revoked SIWE ${purpose} completes only its committed operation (${lost} ledger commit)`, async () => {
+    const t = await setup()
+    try {
+      const c = await pendingWalletCompletion(t, purpose, lost)
+      const complete = await c.complete()
+      assert.equal(complete.statusCode, 200, complete.body)
+      assert.equal(complete.headers['cache-control'], 'no-store')
+      assert.equal(complete.headers['set-cookie'], undefined)
+      assert.deepEqual(complete.json(), { address: purpose === 'bind' ? c.target.address.toLowerCase() : null,
+        bindingVersion: 2, revision: '2' })
+      assert.deepEqual((await c.complete()).json(), complete.json())
+      assert.equal((await t.security.ledger.read(t.f.buyer, 11155111)).pendingOperationId, null)
+      assert.equal(await t.db.client.walletIdentityEvent.count(), 2)
+      assert.equal(await t.db.client.walletSecurityOperation.count(), 2)
+      assert.equal(await t.db.client.session.count(), 2)
+      assert.equal((await t.post('current', {}, c.headers)).statusCode, 401)
+      assert.equal((await t.post('challenge', { proofId: c.payload.id, purpose, address: c.target.address }, c.headers)).statusCode, 401)
+    } finally { await t.close() }
+  })
+}
+
+test('M08: completion checks original cookie, CSRF, action key, purpose and signature without consuming another operation', async () => {
+  const t = await setup()
+  try {
+    const c = await pendingWalletCompletion(t)
+    const badRequests = [
+      [c.payload, {}],
+      [c.payload, { ...c.headers, 'x-csrf-token': '0'.repeat(64) }],
+      [c.payload, { ...c.headers, origin: 'https://evil.invalid' }],
+      [c.payload, { ...c.headers, 'idempotency-key': randomUUID() }],
+      [c.payload, t.headers],
+      [{ ...c.payload, purpose: 'unbind' }, c.headers],
+      [{ ...c.payload, id: randomUUID() }, c.headers],
+      [{ ...c.payload, signature: await c.first.signMessage({ message: 'not a binding signature' }) }, c.headers]
+    ]
+    for (const [body, headers] of badRequests) {
+      await t.db.client.authRateBucket.deleteMany()
+      const rejected = await c.complete(body, headers)
+      assert.ok(rejected.statusCode >= 400 && rejected.statusCode < 500, rejected.body)
+      assert.equal((await t.security.ledger.read(t.f.buyer, 11155111)).pendingOperationId, c.payload.id)
+    }
+    await t.db.client.authRateBucket.deleteMany()
+    const outcomes = await Promise.all([c.complete(), c.complete()])
+    for (const response of outcomes) assert.equal(response.statusCode, 200, response.body)
+    assert.deepEqual(outcomes[0].json(), outcomes[1].json())
+    assert.equal(await t.db.client.walletIdentityEvent.count(), 2)
+  } finally { await t.close() }
+})
+
+for (const invalid of ['logout', 'equal-time-revoke', 'expired-session', 'disabled-account', 'new-epoch', 'missing-attribution']) {
+  test(`M08: ${invalid} rejects old-cookie completion and preserves unknown pending`, async () => {
+    const t = await setup()
+    try {
+      const c = await pendingWalletCompletion(t, 'unbind')
+      if (invalid === 'logout') await t.app.get(AuthService).logout(c.auth)
+      if (invalid === 'equal-time-revoke') {
+        const s = await t.db.client.session.findUniqueOrThrow({ where: { tokenHash: c.auth.tokenHash } })
+        await t.db.client.session.update({ where: { tokenHash: c.auth.tokenHash }, data: { revokedAt: s.revokedAt } })
+      }
+      if (invalid === 'expired-session') await t.db.client.session.update({ where: { tokenHash: c.auth.tokenHash },
+        data: { createdAt: new Date(Date.now() - 60000), expiresAt: new Date(Date.now() - 1) } })
+      if (invalid === 'disabled-account') await t.db.client.account.update({ where: { id: t.f.buyer }, data: { status: 'disabled' } })
+      if (invalid === 'new-epoch') await t.security.client.$executeRaw`UPDATE "WalletLedgerMeta" SET "recoveryEpoch"=${randomUUID()}::uuid`
+      if (invalid === 'missing-attribution') await t.db.client.session.update({ where: { tokenHash: c.auth.tokenHash },
+        data: { revokedByWalletOperationId: null } })
+      const denied = await c.complete()
+      assert.ok(denied.statusCode >= 400 && denied.statusCode < 500, denied.body)
+      assert.equal((await t.security.ledger.read(t.f.buyer, 11155111)).pendingOperationId, c.payload.id)
+      assert.equal(await t.db.client.walletIdentityEvent.count(), 2)
+    } finally { await t.close() }
+  })
+}

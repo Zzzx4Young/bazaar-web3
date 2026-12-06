@@ -150,6 +150,12 @@ export function WalletControls({ chainId }: { chainId: number }) {
         <option value="payout">{t('payout')}</option>
       </select>
       <p className="text-sm text-muted-foreground">{t('authNotice')}</p>
+      {purpose !== 'payout' && (
+        <div className="space-y-2 text-sm text-muted-foreground">
+          <p>{t('rebindBoundary')}</p>
+          <p>{t('walletImpactUnavailable')}</p>
+        </div>
+      )}
       <Button
         variant="outline"
         disabled={busy}

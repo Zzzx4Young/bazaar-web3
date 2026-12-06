@@ -33,6 +33,11 @@ class ConsumeInput {
   @IsUUID('4') id!: string
   @IsOptional() @Matches(/^0x[0-9a-fA-F]{130}$/) signature?: Hex
 }
+class CompleteInput {
+  @IsUUID('4') id!: string
+  @IsIn(['bind', 'unbind']) purpose!: 'bind' | 'unbind'
+  @IsOptional() @Matches(/^0x[0-9a-fA-F]{130}$/) signature?: Hex
+}
 class LoginChallengeInput {
   @Matches(/^0x[0-9a-fA-F]{40}$/) address!: string
 }
@@ -106,6 +111,19 @@ export class WalletIdentityController {
     const { wallets } = this.enabled()
     await this.auth.rateLimitWallet(request.ip)
     return wallets.consumeActionChallenge(request.auth, input.id, input.signature)
+  }
+  @Public() @Post('complete') @HttpCode(200) @Header('Cache-Control', 'no-store')
+  async complete(@Body() input: CompleteInput, @Req() request: AuthRequest) {
+    const { wallets } = this.enabled()
+    await this.auth.rateLimitWallet(request.ip)
+    return wallets.completeRevokedOperation(
+      request.headers.cookie,
+      input.id,
+      input.purpose,
+      input.signature,
+      request.headers['x-csrf-token'],
+      this.key(request)
+    )
   }
   @Public() @Post('login/challenge') @HttpCode(200) @Header('Cache-Control', 'no-store')
   loginChallenge(@Body() input: LoginChallengeInput, @Req() request: AuthRequest) {

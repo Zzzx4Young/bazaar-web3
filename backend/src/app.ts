@@ -261,7 +261,9 @@ export async function createApp(
           database.client,
           new GaragePrivateObjectStore(privateFileConfig.store),
           privateFileConfig.budget,
-          privateFileConfig.uploadKey
+          privateFileConfig.uploadKey,
+          undefined,
+          config.web3?.publication
         )
       : null
   const fileStore =
@@ -444,17 +446,17 @@ export async function createApp(
         Boolean(config.privateLifecycle?.publication)
       )
     if (privateLedger) await privateLedger.verify()
-    if (new URL(config.databaseUrl).pathname.startsWith('/bazaar_web3_restore_')) {
-      const gate = await database.client.privateRecoveryState.findUnique({
-        where: { singleton: true }
-      })
-      if (
-        !gate ||
-        gate.status !== 'active' ||
-        (gate.checks as { database?: string }).database !== new URL(config.databaseUrl).pathname
-      )
-        throw new Error('Recovery database remains isolated')
-    }
+    const dbPathname = new URL(config.databaseUrl).pathname
+    const isRestoreDatabase = dbPathname.startsWith('/bazaar_web3_restore_')
+    const gate = await database.client.privateRecoveryState.findUnique({
+      where: { singleton: true }
+    })
+    const gateDb = (gate?.checks as { database?: string } | null)?.database
+    if (
+      (isRestoreDatabase && (!gate || gate.status !== 'active' || gateDb !== dbPathname)) ||
+      (gate && (gate.status !== 'active' || (typeof gateDb === 'string' && gateDb !== dbPathname)))
+    )
+      throw new Error('Recovery database remains isolated')
     if (witness) await witness.verify()
     if (ledger) await ledger.recoveryEpoch()
     await app.getHttpAdapter().getInstance().ready()

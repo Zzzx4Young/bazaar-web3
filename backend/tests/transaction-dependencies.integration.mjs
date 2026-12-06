@@ -56,12 +56,20 @@ for(const operation of ['action','provider']) {
       const wallets=new WalletAuthService(t.client,t.auth,t.security.ledger,{chainId:11155111,
         escrow:'0x'+'b'.repeat(40),appOrigin:'http://localhost:3000',assertEoa:async()=>{}})
       const proofs=[]
-      for(const user of t.users) proofs.push(await t.db.client.walletChallenge.create({data:{
-        accountId:user.account.id,chainId:11155111,kind:operation==='action'?'reauth':'provider_email',purpose:'bind',
-        wallet:address,bindingVersion:0,recoveryEpoch:t.security.epoch,sessionHash:user.tokenHash,
-        requestHash:randomUUID(),payload:{escrow:'0x'+'b'.repeat(40),provider:'email',source:'email_code_dev'},
-        expiresAt:new Date(Date.now()+300000)
-      }}))
+      const verifiedAt=new Date()
+      for(const user of t.users) {
+        const email=`${user.account.id}@gmail.com`
+        const identity=await t.db.client.accountIdentity.create({data:{
+          accountId:user.account.id,provider:'email',subject:email,email,verifiedAt,verificationSource:'dev_inbox'
+        }})
+        proofs.push(await t.db.client.walletChallenge.create({data:{
+          accountId:user.account.id,chainId:11155111,kind:operation==='action'?'reauth':'provider_email',purpose:'bind',
+          wallet:address,bindingVersion:0,recoveryEpoch:t.security.epoch,sessionHash:user.tokenHash,
+          requestHash:randomUUID(),payload:{escrow:'0x'+'b'.repeat(40),provider:'email',source:'email_code_dev',
+            identityId:identity.id,email,identityVerifiedAt:verifiedAt.toISOString()},
+          expiresAt:new Date(Date.now()+300000)
+        }}))
+      }
       const results=await Promise.allSettled(t.users.map((user,i)=>operation==='action'
         ?wallets.createActionChallenge(user,proofs[i].id,'bind',address,randomUUID())
         :wallets.providerTransaction(user,proofs[i].id,'email',async(tx,row)=>{

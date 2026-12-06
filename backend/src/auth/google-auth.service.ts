@@ -123,6 +123,10 @@ export class GoogleAuthService {
           update: { subject: profile.sub, email: profile.email,
             verifiedAt, verificationSource: 'google_oidc' }
         })
+        await tx.walletChallenge.updateMany({
+          where: { accountId: account.id, consumedAt: null, invalidatedAt: null },
+          data: { invalidatedAt: verifiedAt }
+        })
         await recordIdentityEvent(tx, { accountId: account.id, provider: 'google',
           action: !previous ? 'bind' : previous.subject === profile.sub ? 'reverify' : 'replace',
           previousSubject: previous?.subject, currentSubject: profile.sub,

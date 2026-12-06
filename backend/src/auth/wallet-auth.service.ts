@@ -87,6 +87,42 @@ export class WalletAuthService {
         expiresAtMilliseconds: row.expiresAt.getTime() }
     }
   }
+  private proofSnapshot(payload: Prisma.JsonObject) {
+    const snapshot: Record<string, string> = {}
+    for (const key of ['source', 'credentialHash', 'identityId', 'email', 'subject', 'identityVerifiedAt'] as const) {
+      if (typeof payload[key] === 'string') snapshot[key] = payload[key]
+    }
+    return snapshot
+  }
+  private async assertProofSnapshot(tx: Transaction | PrismaClient, accountId: string, payload: Prisma.JsonObject) {
+    const source = payload.source ?? 'password'
+    if (source === 'password') {
+      const credential = await tx.accountCredential.findUnique({ where: { accountId } })
+      if (!credential || typeof payload.credentialHash !== 'string' ||
+        hash(credential.passwordHash) !== payload.credentialHash)
+        throw new DomainError('INVALID_CREDENTIALS')
+      return
+    }
+    if (source === 'email_code' || source === 'email_code_dev') {
+      const identity = await tx.accountIdentity.findUnique({
+        where: { accountId_provider: { accountId, provider: 'email' } }
+      })
+      if (!identity?.verifiedAt || identity.id !== payload.identityId || identity.subject !== payload.email ||
+        identity.verifiedAt.toISOString() !== payload.identityVerifiedAt)
+        throw new DomainError('INVALID_CREDENTIALS')
+      return
+    }
+    if (source === 'google_oidc') {
+      const identity = await tx.accountIdentity.findUnique({
+        where: { accountId_provider: { accountId, provider: 'google' } }
+      })
+      if (!identity?.verifiedAt || identity.id !== payload.identityId || identity.subject !== payload.subject ||
+        identity.verifiedAt.toISOString() !== payload.identityVerifiedAt)
+        throw new DomainError('INVALID_CREDENTIALS')
+      return
+    }
+    throw new DomainError('INVALID_CREDENTIALS')
+  }
   private async valid(row: WalletChallenge | null, auth: Authenticated, kind: string) {
     if (!row || !this.sameScope(row) || row.kind !== kind || row.accountId !== auth.account.id ||
       row.sessionHash !== auth.tokenHash || row.invalidatedAt || row.expiresAt <= this.now() ||
@@ -128,7 +164,7 @@ export class WalletAuthService {
       const row = await tx.walletChallenge.create({ data: { accountId: auth.account.id,
         chainId: this.options.chainId, kind: 'reauth', purpose, wallet,
         bindingVersion: state.bindingVersion, recoveryEpoch: state.recoveryEpoch,
-        sessionHash: auth.tokenHash, requestHash, payload: { source: 'password', escrow: this.options.escrow }, createdAt: now,
+        sessionHash: auth.tokenHash, requestHash, payload: { source: 'password', credentialHash: hash(passwordHash), escrow: this.options.escrow }, createdAt: now,
         expiresAt: this.deadline(now) } })
       return this.view(row)
     })
@@ -148,6 +184,8 @@ export class WalletAuthService {
         return { ...this.view(prior), typedData: this.typedData(prior) }
       }
       const proof = await this.valid(await tx.walletChallenge.findUnique({ where: { id: proofId } }), auth, 'reauth')
+      const proofPayload = proof.payload as Prisma.JsonObject
+      await this.assertProofSnapshot(tx, auth.account.id, proofPayload)
       const state = await this.current(auth, tx)
       if (proof.consumedAt || proof.purpose !== purpose || proof.wallet !== wallet ||
         proof.bindingVersion !== state.bindingVersion ||
@@ -158,7 +196,7 @@ export class WalletAuthService {
         chainId: this.options.chainId, kind: 'action', purpose, wallet,
         bindingVersion: state.bindingVersion, recoveryEpoch: state.recoveryEpoch,
         sessionHash: auth.tokenHash, requestHash, payload: { proofId, escrow: this.options.escrow,
-          source: (proof.payload as Prisma.JsonObject).source ?? 'password' }, createdAt: now,
+          ...this.proofSnapshot(proofPayload), source: proofPayload.source ?? 'password' }, createdAt: now,
         expiresAt: new Date(Math.min(now.getTime() + 300_000, proof.expiresAt.getTime())) } })
       return { ...this.view(row), typedData: this.typedData(row) }
     })
@@ -260,6 +298,99 @@ export class WalletAuthService {
     })
   }
 
+  async completeRevokedOperation(
+    cookie: string | undefined,
+    id: string,
+    purpose: 'bind' | 'unbind',
+    signature: Hex | undefined,
+    csrf: string | string[] | undefined,
+    key: string
+  ) {
+    const { auth } = await this.auth.walletOperationCompletionSession(cookie, id)
+    this.auth.checkCsrf(auth, csrf)
+    const expectedRequestHash = this.request(auth, 'action', key)
+    return this.client.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Account" WHERE "id" = ${auth.account.id}::uuid FOR UPDATE`
+      const account = await tx.account.findUnique({ where: { id: auth.account.id } })
+      if (!account || account.status !== 'active' || account.role !== 'participant')
+        throw new DomainError('UNAUTHENTICATED')
+      await tx.$queryRaw`SELECT "tokenHash" FROM "Session" WHERE "tokenHash" = ${auth.tokenHash} FOR UPDATE`
+      const session = await tx.session.findUnique({ where: { tokenHash: auth.tokenHash } })
+      const epoch = await this.ledger.recoveryEpoch()
+      if (
+        !session ||
+        session.accountId !== auth.account.id ||
+        !session.revokedAt ||
+        session.revokedByWalletOperationId !== id ||
+        session.expiresAt <= this.now() ||
+        session.recoveryEpoch !== epoch
+      )
+        throw new DomainError('UNAUTHENTICATED')
+      const challenge = await tx.walletChallenge.findUnique({ where: { id } })
+      const operation = await tx.walletSecurityOperation.findUnique({ where: { id } })
+      if (
+        !challenge ||
+        !this.sameScope(challenge) ||
+        challenge.kind !== 'action' ||
+        challenge.purpose !== purpose ||
+        challenge.accountId !== auth.account.id ||
+        challenge.sessionHash !== auth.tokenHash ||
+        challenge.requestHash !== expectedRequestHash ||
+        !challenge.consumedAt ||
+        !challenge.result ||
+        !operation ||
+        operation.operation !== purpose ||
+        operation.accountId !== auth.account.id ||
+        operation.chainId !== challenge.chainId ||
+        operation.requestHash !== challenge.requestHash
+      )
+        throw new DomainError('INVALID_CREDENTIALS')
+      const identity = await tx.walletIdentity.findUnique({
+        where: { accountId_chainId: { accountId: auth.account.id, chainId: challenge.chainId } }
+      })
+      const expected = {
+        address: purpose === 'unbind' ? null : challenge.wallet,
+        bindingVersion: challenge.bindingVersion + 1,
+        revision: String(operation.revision)
+      }
+      if (
+        !identity ||
+        identity.lastOperationId !== id ||
+        identity.securityRevision !== operation.revision ||
+        identity.address !== expected.address ||
+        identity.bindingVersion !== expected.bindingVersion ||
+        !isDeepStrictEqual(challenge.result, expected) ||
+        !isDeepStrictEqual(operation.result, expected)
+      )
+        throw new DomainError('WALLET_UNAVAILABLE')
+      if (purpose === 'bind') {
+        try {
+          if (
+            !signature ||
+            normalizeWalletAddress(await recoverTypedDataAddress({ ...this.typedData(challenge), signature })) !==
+              challenge.wallet
+          )
+            throw new Error('signature')
+        } catch {
+          throw new DomainError('INVALID_CREDENTIALS')
+        }
+      }
+      const head = await this.ledger.read(auth.account.id, challenge.chainId)
+      if (head.recoveryEpoch !== challenge.recoveryEpoch)
+        throw new DomainError('UNAUTHENTICATED')
+      if (
+        head.pendingOperationId
+          ? head.pendingOperationId !== id || BigInt(head.revision) + 1n !== operation.revision
+          : BigInt(head.revision) !== operation.revision ||
+            head.address !== identity.address ||
+            head.bindingVersion !== identity.bindingVersion
+      )
+        throw new DomainError('WALLET_UNAVAILABLE')
+      await this.ledger.commit(id)
+      return challenge.result
+    })
+  }
+
   private async consumeOperation(auth: Authenticated, id: string, signature: Hex | undefined, isPayout: boolean) {
     await this.session(auth)
     const original = await this.client.walletChallenge.findUnique({ where: { id } })
@@ -292,6 +423,7 @@ export class WalletAuthService {
       return committed.result
     }
     if (row.bindingVersion !== state.bindingVersion) throw new DomainError('INVALID_CREDENTIALS')
+    await this.assertProofSnapshot(this.client, auth.account.id, row.payload as Prisma.JsonObject)
     const address = row.purpose === 'unbind' ? null : row.wallet as EvmAddress
     if (isPayout && address !== state.address) throw new DomainError('INVALID_CREDENTIALS')
     await this.ledger.prepare({ operationId: row.id, operation: row.purpose as Purpose,
@@ -307,6 +439,7 @@ export class WalletAuthService {
         if (latest?.kind === 'action' && latest.accountId === auth.account.id && latest.sessionHash === auth.tokenHash &&
           latest.consumedAt && latest.result) return latest.result
         const challenge = await this.valid(latest, auth, 'action')
+        await this.assertProofSnapshot(tx, auth.account.id, challenge.payload as Prisma.JsonObject)
         const identity = await tx.walletIdentity.findUnique({ where: { accountId_chainId: {
           accountId: auth.account.id, chainId: row.chainId } } })
         if (challenge.consumedAt || (identity?.bindingVersion ?? 0) !== state.bindingVersion ||
@@ -333,7 +466,7 @@ export class WalletAuthService {
           statement: this.typedData(row) as unknown as Prisma.InputJsonValue, confirmedAt: now
         } })
         else await tx.session.updateMany({ where: { accountId: row.accountId, authMethod: 'wallet_siwe', revokedAt: null },
-          data: { revokedAt: now } })
+          data: { revokedAt: now, revokedByWalletOperationId: id } })
         await tx.walletChallenge.updateMany({ where: { accountId: row.accountId, chainId: row.chainId,
           id: { not: id }, ...(isPayout ? { purpose: 'payout' } : {}),
           consumedAt: null, invalidatedAt: null }, data: { invalidatedAt: now } })

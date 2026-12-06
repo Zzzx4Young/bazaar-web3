@@ -6,7 +6,7 @@ import { useRouter } from '@/i18n/routing'
 import { useAuthStore } from '@/stores/use-auth-store'
 import { authenticatedPost } from '@/lib/authenticated-api'
 import { apiErrorCopy } from '@/lib/api-error-copy'
-import { BackendError } from '@/lib/backend-api'
+import { getTestnetConfig, BackendError } from '@/lib/backend-api'
 import {
   readWalletContinuation,
   walletContinuationKey,
@@ -14,6 +14,20 @@ import {
 } from '@/lib/web3/identity-client'
 import { injectedWallet, signWalletData, walletError } from '@/lib/web3/wallet-client'
 export function WalletReauthCompletion() {
+  const [enabled, setEnabled] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    getTestnetConfig(controller.signal).then(
+      (config) => {
+        if (!controller.signal.aborted) setEnabled(config.enabled)
+      },
+      () => {}
+    )
+    return () => controller.abort()
+  }, [])
+  return enabled ? <EnabledWalletReauthCompletion /> : null
+}
+function EnabledWalletReauthCompletion() {
   const t = useTranslations('web3'),
     locale = useLocale(),
     router = useRouter(),

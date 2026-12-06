@@ -2,6 +2,7 @@ import { beforeEach, it, expect, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { NextIntlClientProvider } from 'next-intl'
+import { getTestnetConfig } from '@/lib/backend-api'
 import { WalletSignIn } from '@/components/web3/wallet-sign-in'
 import { WalletReauthCompletion } from '@/components/web3/wallet-reauth-completion'
 import { walletContinuationKey } from '@/lib/web3/identity-client'
@@ -12,11 +13,12 @@ const m = vi.hoisted(() => ({
   post: vi.fn(),
   privatePost: vi.fn(),
   replace: vi.fn(),
+  enabled: true,
   events: [] as string[]
 }))
 vi.mock('@/lib/backend-api', async (original) => ({
   ...(await original<typeof import('@/lib/backend-api')>()),
-  getTestnetConfig: vi.fn(async () => ({ enabled: true, chainId: 11155111 })),
+  getTestnetConfig: vi.fn(async () => ({ enabled: m.enabled, chainId: 11155111 })),
   backendPost: m.post
 }))
 vi.mock('@/lib/authenticated-api', () => ({ authenticatedPost: m.privatePost }))
@@ -46,6 +48,7 @@ const wrap = (c: React.ReactNode) =>
   )
 beforeEach(() => {
   vi.clearAllMocks()
+  m.enabled = true
   m.events.length = 0
   sessionStorage.clear()
   useAuthStore.setState({ status: 'anonymous', view: null })
@@ -107,5 +110,38 @@ it('Google continuation for another account cannot create a wallet challenge', a
   )
   wrap(<WalletReauthCompletion />)
   await screen.findByRole('alert')
+  expect(m.privatePost).not.toHaveBeenCalled()
+})
+
+it('disabled Web3 mounts no wallet reauth operation shell', async () => {
+  m.enabled = false
+  sessionStorage.setItem(
+    walletContinuationKey,
+    JSON.stringify({
+      id: '11111111-1111-4111-8111-111111111111',
+      key: '22222222-2222-4222-8222-222222222222',
+      accountId: 'account',
+      purpose: 'bind',
+      address: a,
+      chainId: 11155111,
+      expiresAt: new Date(Date.now() + 300000).toISOString()
+    })
+  )
+  useAuthStore.setState({ status: 'authenticated', view })
+  const { container } = wrap(<WalletReauthCompletion />)
+  await waitFor(() => expect(container).toBeEmptyDOMElement())
+  expect(m.privatePost).not.toHaveBeenCalled()
+})
+
+it('config failure mounts no wallet operation shell', async () => {
+  vi.mocked(getTestnetConfig).mockRejectedValueOnce(new Error('offline'))
+  const { container } = wrap(<WalletReauthCompletion />)
+  await waitFor(() => expect(container).toBeEmptyDOMElement())
+  expect(m.privatePost).not.toHaveBeenCalled()
+})
+it('config loading mounts no wallet operation shell', () => {
+  vi.mocked(getTestnetConfig).mockImplementationOnce(() => new Promise(() => {}))
+  const { container } = wrap(<WalletReauthCompletion />)
+  expect(container).toBeEmptyDOMElement()
   expect(m.privatePost).not.toHaveBeenCalled()
 })
