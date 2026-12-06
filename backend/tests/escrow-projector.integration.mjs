@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { sandbox } from './helpers/database.mjs'
+import { testnetFixture } from './helpers/testnet.mjs'
 import { EscrowProjector } from '../dist/web3/escrow-projector.js'
 import { persistPrivateFinality } from '../dist/delivery-files/lifecycle-projection.js'
 const h = (n) => '0x' + n.toString(16).padStart(64, '0')
@@ -275,4 +277,176 @@ test('W06 missing private terminal mapping commits recovering state with the rea
     assert.equal(await db.client.chainEvent.count(), 4)
     assert.equal(writes, 0)
   } finally { await db.close() }
+})
+
+test('L07 terminal projection reconciles DigitalInventory to sold on Released and refund_hold on delivered Refunded', async () => {
+  for (const [terminalName, expectedAvailability] of [
+    ['Released', 'sold'],
+    ['Refunded', 'refund_hold']
+  ]) {
+    const t = await testnetFixture()
+    try {
+      await t.bind()
+      await t.confirm()
+      await t.price('1.000001')
+      const orderId = await t.create()
+      const intentId = randomUUID()
+      const tm = {
+        orderId: h(10),
+        stockId: h(20),
+        stockGeneration: '0',
+        previousOrderId: h(0),
+        chainId: t.config.chainId,
+        token: t.config.token,
+        escrow: t.config.escrow,
+        seller: t.w.address.toLowerCase(),
+        buyer: a(5),
+        refundAddress: a(5),
+        amountAtoms: '1000001',
+        commitmentHash: h(40)
+      }
+      const termsHash = h(40)
+      await t.db.client.$transaction(async (tx) => {
+        await tx.testnetStock.create({
+          data: {
+            listingId: t.f.listing.id,
+            stockId: tm.stockId,
+            previousOrderId: h(0),
+            activeOrderId: orderId,
+            state: 'protected'
+          }
+        })
+        await tx.paymentOrderTerms.create({
+          data: {
+            orderId,
+            listingId: t.f.listing.id,
+            stockId: tm.stockId,
+            initialIntentId: intentId,
+            recoveryEpoch: randomUUID(),
+            terms: tm,
+            termsHash
+          }
+        })
+        await tx.paymentIntent.create({
+          data: {
+            id: intentId,
+            orderId,
+            permit: tm,
+            digest: h(41)
+          }
+        })
+      })
+      const invBefore = await t.db.client.digitalInventory.findUniqueOrThrow({
+        where: { listingId: t.f.listing.id }
+      })
+      assert.equal(invBefore.availability, 'reserved')
+      assert.equal(invBefore.activeOrderId, orderId)
+
+      const blocks = [0, 1, 2, 3].map((height) => ({
+        height: String(height),
+        hash: h(100 + height),
+        parentHash: h(99 + height),
+        timestamp: 100 + height
+      }))
+      const ev = (name, height, args) => ({
+        name,
+        height: String(height),
+        blockHash: h(100 + height),
+        txHash: h(200 + height),
+        txIndex: '0',
+        logIndex: '0',
+        args
+      })
+      const terminalRange = {
+        from: '0',
+        snapshot: {
+          chainId: t.config.chainId,
+          height: '3',
+          hash: h(103),
+          timestamp: 103,
+          verifiedBy: [t.config.rpcPrimary, t.config.rpcSecondary],
+          verifiedAt: new Date(103000)
+        },
+        blocks,
+        events: [
+          ev('Deposited', 0, {
+            orderId: tm.orderId,
+            buyer: tm.buyer,
+            refundAddress: tm.refundAddress,
+            seller: tm.seller,
+            token: tm.token,
+            amountAtoms: tm.amountAtoms,
+            stockId: tm.stockId,
+            generation: tm.stockGeneration,
+            timestamp: '100',
+            deliveryDeadline: String(100 + 259200),
+            termsHash
+          }),
+          ev('DeliveryRegistered', 1, {
+            orderId: tm.orderId,
+            seller: tm.seller,
+            credentialId: h(30),
+            deliveryVersion: h(31),
+            manifestCommitment: h(32),
+            timestamp: '101',
+            acceptanceDeadline: String(101 + 604800)
+          }),
+          ev('DisputeOpened', 2, {
+            orderId: tm.orderId,
+            buyer: tm.buyer,
+            timestamp: '102',
+            disputeDeadline: String(102 + 604800),
+            evidenceCommitment: h(33)
+          }),
+          ev(terminalName, 3, {
+            orderId: tm.orderId,
+            recipient: terminalName === 'Released' ? tm.seller : tm.refundAddress,
+            token: tm.token,
+            amountAtoms: tm.amountAtoms,
+            timestamp: '103',
+            reason: terminalName === 'Released' ? '3' : '4',
+            reasonCommitment: h(0)
+          })
+        ],
+        orders: [
+          {
+            orderId: tm.orderId,
+            state: terminalName,
+            buyer: tm.buyer,
+            refundAddress: tm.refundAddress,
+            seller: tm.seller,
+            amountAtoms: tm.amountAtoms,
+            stockId: tm.stockId,
+            generation: tm.stockGeneration,
+            fundedAt: '100',
+            deliveredAt: '101',
+            disputedAt: '102',
+            credentialId: h(30),
+            deliveryVersion: h(31),
+            manifestCommitment: h(32),
+            termsHash
+          }
+        ],
+        stocks: [{ stockId: tm.stockId, occupant: tm.orderId, generation: tm.stockGeneration }],
+        globals: {
+          outstanding: '0',
+          totalDeposited: tm.amountAtoms,
+          totalPaid: tm.amountAtoms,
+          balance: '0',
+          paused: false
+        }
+      }
+      const p = new EscrowProjector(t.db.client, t.config, deployment)
+      await p.initialize('recovery')
+      const result = await p.project(terminalRange)
+      assert.equal(result.status, 'recovering')
+      const invAfter = await t.db.client.digitalInventory.findUniqueOrThrow({
+        where: { listingId: t.f.listing.id }
+      })
+      assert.equal(invAfter.availability, expectedAvailability)
+      assert.equal(invAfter.activeOrderId, orderId)
+    } finally {
+      await t.close()
+    }
+  }
 })

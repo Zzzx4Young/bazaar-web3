@@ -1,7 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readdir } from 'node:fs/promises'
-import { partitionIntegrationTests, requirePrivateChecks } from '../scripts/ci-test-groups.mjs'
+import {
+  partitionDatabaseTestSuites,
+  partitionIntegrationTests,
+  requirePrivateChecks,
+  web3DedicatedFiles
+} from '../scripts/ci-test-groups.mjs'
 
 test('CI partitions every database integration file exactly once, independent of directory order', async () => {
   const files = (await readdir(new URL('./', import.meta.url))).filter((f) => f.endsWith('.integration.mjs'))
@@ -12,6 +17,17 @@ test('CI partitions every database integration file exactly once, independent of
   assert.deepEqual(partitionIntegrationTests([...files].reverse()), groups)
   assert.ok(groups['private-files'].includes('file-check-product-capacity.integration.mjs'))
   assert.ok(groups['database-a'].length > 0 && groups['database-b'].length > 0)
+
+  const suites = partitionDatabaseTestSuites(files)
+  const suiteAssigned = Object.values(suites).flat()
+  assert.deepEqual([...suiteAssigned].sort(), [...files].sort())
+  assert.equal(new Set(suiteAssigned).size, files.length)
+  assert.deepEqual(partitionDatabaseTestSuites([...files].reverse()), suites)
+  assert.deepEqual(
+    [...suites['shared-db'], ...suites['web3-db']].sort(),
+    [...groups['database-a'], ...groups['database-b']].sort()
+  )
+  assert.equal(suites['web3-db'].length, web3DedicatedFiles.length)
 })
 
 test('mandatory private checks fail before execution when any actual dependency is missing', () => {

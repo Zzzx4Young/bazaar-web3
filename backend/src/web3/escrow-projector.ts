@@ -411,6 +411,17 @@ export class EscrowProjector {
                 where: { stockId: o.stockId, activeOrderId: basis.orderId },
                 data: { state: 'protected' }
               })
+              if (o.state === 'Released' || (o.state === 'Refunded' && o.credentialId !== zero)) {
+                const targetAvailability = o.state === 'Released' ? 'sold' : 'refund_hold'
+                await tx.digitalInventory.updateMany({
+                  where: {
+                    listingId: basis.listingId,
+                    activeOrderId: basis.orderId,
+                    availability: { not: targetAvailability }
+                  },
+                  data: { availability: targetAvailability, version: { increment: 1 } }
+                })
+              }
               await tx.paymentIntentState.updateMany({
                 where: {
                   orderId: basis.orderId,

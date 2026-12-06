@@ -84,6 +84,24 @@ test('T03 HTTP: CSRF, dedicated payout, exact price snapshots and historical rea
     const historical = await disabled.inject({ method: 'POST', url: `/api/web3/orders/${id}/terms`, headers: { origin, ...buyer }, payload: {} })
     assert.equal(historical.statusCode, 200, historical.body)
     assert.deepEqual(historical.json(), terms.json())
+    // L03: exhausting account/IP terms rate limit returns HTTP 429 RATE_LIMITED
+    let throttled = null
+    for (let i = 0; i < 130; i++) {
+      const r = await disabled.inject({
+        method: 'POST',
+        url: `/api/web3/orders/${id}/terms`,
+        headers: { origin, ...buyer },
+        payload: {},
+        remoteAddress: '127.0.0.42'
+      })
+      if (r.statusCode === 429) {
+        throttled = r
+        break
+      }
+      assert.equal(r.statusCode, 200, r.body)
+    }
+    assert.ok(throttled, 'expected POST /api/web3/orders/:id/terms to enforce rate limit with 429')
+    assert.equal(throttled.json().code, 'RATE_LIMITED')
   } finally { if (disabled) await disabled.close(); if (app) await app.close(); await db.close(); await security.close() }
 })
 
