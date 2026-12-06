@@ -9,8 +9,8 @@ import { requireLedgerWitness } from '../../dist/auth/ledger-witness.js'
 import { PostgresWalletSecurityLedger } from '../../dist/auth/postgres-wallet-security-ledger.js'
 import { privateCliFixture } from './private-cli.mjs'
 
-export async function authorizedCliFixture(t, { seed, publication = false, sourceReady } = {}) {
-  const f = await privateCliFixture(t, { seed })
+export async function authorizedCliFixture(t, { seed, publication = false, sourceReady, garage } = {}) {
+  const f = await privateCliFixture(t, { seed, garage })
   await sourceReady?.(f)
   const backup = await f.backup.create()
   const pins = await f.checkpoints({ paired: true, publication })

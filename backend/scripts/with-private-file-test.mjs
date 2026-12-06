@@ -28,7 +28,10 @@ const compose = [
   '-p',
   project,
   '-f',
-  resolve('../infra/compose.web3-test.yaml')
+  resolve('../infra/compose.web3-test.yaml'),
+  ...(process.env.PRIVATE_GARAGE_COMPOSE_OVERRIDE
+    ? ['-f', resolve(process.env.PRIVATE_GARAGE_COMPOSE_OVERRIDE)]
+    : [])
 ]
 function run(args, allowFailure = false) {
   const r = spawnSync('sudo', args, {
@@ -74,6 +77,18 @@ try {
     '--key',
     'private-test-app'
   ])
+  if (process.env.PRIVATE_GARAGE_RESTORE_BUCKET) {
+    garage(['bucket', 'create', process.env.PRIVATE_GARAGE_RESTORE_BUCKET])
+    garage([
+      'bucket',
+      'allow',
+      '--read',
+      '--write',
+      process.env.PRIVATE_GARAGE_RESTORE_BUCKET,
+      '--key',
+      'private-test-app'
+    ])
+  }
   const info = garage(['key', 'info', '--show-secret', 'private-test-app'])
   const id = info.match(/^\s*(?:Key ID|Key ID:)\s*:?[ \t]*(\S+)\s*$/im)?.[1]
   const secret = info.match(/^\s*(?:Secret key|Secret key:)\s*:?[ \t]*(\S+)\s*$/im)?.[1]
