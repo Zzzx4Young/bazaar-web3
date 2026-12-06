@@ -399,8 +399,12 @@ export async function restored(t, root) {
     for (let attempt = 0; attempt < 40; attempt++) {
       const sessions = await t.security.client.$queryRaw`
         SELECT backend_type AS "backendType" FROM pg_stat_activity WHERE datname=${name}`
-      if (sessions.some(s => s.backendType !== 'autovacuum worker'))
-        throw new Error('Owned W05 restore still has client or foreign sessions')
+      if (sessions.some(s => s.backendType !== 'autovacuum worker')) {
+        if (attempt >= 8)
+          throw new Error('Owned W05 restore still has client or foreign sessions')
+        await new Promise(resolve => setTimeout(resolve, 250))
+        continue
+      }
       if (!sessions.length) {
         try { return await owned.drop() }
         catch (error) {

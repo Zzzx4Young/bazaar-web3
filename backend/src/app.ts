@@ -448,9 +448,14 @@ export async function createApp(
     if (privateLedger) await privateLedger.verify()
     const dbPathname = new URL(config.databaseUrl).pathname
     const isRestoreDatabase = dbPathname.startsWith('/bazaar_web3_restore_')
-    const gate = await database.client.privateRecoveryState.findUnique({
-      where: { singleton: true }
-    })
+    const [recoveryRelation] = await database.client.$queryRaw<
+      { present: boolean }[]
+    >`SELECT to_regclass(format('%I.%I',current_schema(),'PrivateRecoveryState')) IS NOT NULL AS present`
+    const gate = recoveryRelation?.present
+      ? await database.client.privateRecoveryState.findUnique({
+          where: { singleton: true }
+        })
+      : null
     const gateDb = (gate?.checks as { database?: string } | null)?.database
     if (
       (isRestoreDatabase && (!gate || gate.status !== 'active' || gateDb !== dbPathname)) ||

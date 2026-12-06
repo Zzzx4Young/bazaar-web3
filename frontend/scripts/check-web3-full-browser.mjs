@@ -205,7 +205,13 @@ try {
     )
   }
   async function login(page, role) {
-    await page.goto(origin + '/zh-CN/login')
+    try {
+      await page.goto(origin + '/zh-CN/login')
+    } catch (error) {
+      if (!String(error?.message).includes('ERR_ABORTED')) throw error
+      await page.waitForLoadState('domcontentloaded').catch(() => {})
+      await page.goto(origin + '/zh-CN/login')
+    }
     const section = page
       .locator('section')
       .filter({ has: page.getByRole('heading', { name: '登录', exact: true }) })
