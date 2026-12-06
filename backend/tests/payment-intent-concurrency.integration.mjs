@@ -370,55 +370,126 @@ for (const op of ['reconcile', 'replace', 'close']) {
   })
 }
 
-for (const drift of ['checkpoint-height', 'checkpoint-configHash', 'checkpoint-isolated', 'recovery-epoch']) {
-  test(`P0-4: ${drift} mutation during Phase 2 RPC wait rejects Phase 3 commit with zero business DB writes`, async () => {
-    const t = await setup({ withDeployment: true, useCheckpointObserver: true })
-    try {
-      const a = await t.create()
-      t.setChain({ revoked: true })
-      const scope = chainScope(t.config)
+test('P0-3b: session revocation + Phase 2 RPC failure during reconcile rejects with UNAUTHENTICATED and does not mark reconciling', async () => {
+  const t = await setup()
+  try {
+    const a = await t.create()
+    t.setChain({ revoked: true })
 
-      const baseRead = t.observer.readIntent.bind(t.observer)
-      t.observer.readIntent = async (permit) => {
-        const obs = await baseRead(permit)
-        if (drift === 'checkpoint-height') {
-          await t.db.client.scanCheckpoint.update({
-            where: { scope },
-            data: { height: 11n, hash: '0x' + 'c'.repeat(64) }
-          })
-        } else if (drift === 'checkpoint-configHash') {
-          await t.db.client.scanCheckpoint.update({
-            where: { scope },
-            data: { configHash: '9'.repeat(64) }
-          })
-        } else if (drift === 'checkpoint-isolated') {
-          await t.db.client.scanCheckpoint.update({
-            where: { scope },
-            data: { status: 'isolated' }
-          })
-        } else if (drift === 'recovery-epoch') {
-          const nextEpoch = randomUUID()
-          await t.security.client.$executeRaw`UPDATE "WalletLedgerMeta" SET "recoveryEpoch" = ${nextEpoch}::uuid`
-          // Keep session aligned with the new epoch so this specifically exercises
-          // the Phase 3 preparedEpoch !== currentEpoch guard.
-          await t.db.client.session.update({
-            where: { tokenHash: t.user.tokenHash },
-            data: { recoveryEpoch: nextEpoch }
-          })
-        }
-        return obs
-      }
-
-      await assert.rejects(t.service.reconcile(t.user, a.intentId), /WALLET_UNAVAILABLE/)
-      const st = await t.db.client.paymentIntentState.findUniqueOrThrow({
-        where: { intentId: a.intentId }
+    t.observer.readIntent = async () => {
+      await t.db.client.session.update({
+        where: { tokenHash: t.user.tokenHash },
+        data: { revokedAt: new Date() }
       })
-      assert.equal(st.status, 'issued')
-      assert.equal(st.verification, null)
-    } finally {
-      await t.close()
+      throw new Error('transient rpc failure during reconcile')
     }
-  })
+
+    await assert.rejects(t.service.reconcile(t.user, a.intentId), /UNAUTHENTICATED/)
+    const st = await t.db.client.paymentIntentState.findUniqueOrThrow({
+      where: { intentId: a.intentId }
+    })
+    assert.equal(st.status, 'issued')
+    assert.equal(st.verification, null)
+  } finally {
+    await t.close()
+  }
+})
+
+for (const op of ['reconcile', 'replace', 'close']) {
+  for (const drift of ['checkpoint-height', 'checkpoint-configHash', 'checkpoint-isolated', 'recovery-epoch']) {
+    test(`P0-4: ${drift} mutation during Phase 2 RPC wait rejects ${op} Phase 3 commit with zero unintended DB writes`, async () => {
+      const t = await setup({ withDeployment: true, useCheckpointObserver: true })
+      try {
+        const a = await t.create()
+        t.setChain({ revoked: true })
+        if (op !== 'reconcile') {
+          await t.service.reconcile(t.user, a.intentId)
+        }
+        const scope = chainScope(t.config)
+
+        const baseRead = t.observer.readIntent.bind(t.observer)
+        t.observer.readIntent = async (permit) => {
+          const obs = await baseRead(permit)
+          if (drift === 'checkpoint-height') {
+            await t.db.client.scanCheckpoint.update({
+              where: { scope },
+              data: { height: 11n, hash: '0x' + 'c'.repeat(64) }
+            })
+          } else if (drift === 'checkpoint-configHash') {
+            await t.db.client.scanCheckpoint.update({
+              where: { scope },
+              data: { configHash: '9'.repeat(64) }
+            })
+          } else if (drift === 'checkpoint-isolated') {
+            await t.db.client.scanCheckpoint.update({
+              where: { scope },
+              data: { status: 'isolated' }
+            })
+          } else if (drift === 'recovery-epoch') {
+            const nextEpoch = randomUUID()
+            await t.security.client.$executeRaw`UPDATE "WalletLedgerMeta" SET "recoveryEpoch" = ${nextEpoch}::uuid`
+            // Keep session aligned with the new epoch so this specifically exercises
+            // the Phase 3 preparedEpoch !== currentEpoch guard.
+            await t.db.client.session.update({
+              where: { tokenHash: t.user.tokenHash },
+              data: { recoveryEpoch: nextEpoch }
+            })
+          }
+          return obs
+        }
+
+        if (op === 'reconcile') {
+          await assert.rejects(t.service.reconcile(t.user, a.intentId), /WALLET_UNAVAILABLE/)
+          const st = await t.db.client.paymentIntentState.findUniqueOrThrow({
+            where: { intentId: a.intentId }
+          })
+          assert.equal(st.status, 'issued')
+          assert.equal(st.verification, null)
+        } else if (op === 'replace') {
+          await assert.rejects(
+            t.service.replaceIntent(t.user, a.orderId, randomUUID(), a.intentId),
+            /WALLET_UNAVAILABLE/
+          )
+          assert.equal(
+            await t.db.client.paymentIntent.count({ where: { orderId: a.orderId } }),
+            1
+          )
+          assert.equal(await t.db.client.paymentIntentRequest.count(), 0)
+          assert.equal(
+            (await t.db.client.order.findUniqueOrThrow({ where: { id: a.orderId } })).status,
+            'pending_payment'
+          )
+          assert.equal(
+            (await t.db.client.testnetStock.findFirstOrThrow()).activeOrderId,
+            a.orderId
+          )
+        } else {
+          await assert.rejects(
+            t.service.closeOrder(t.user, a.orderId, randomUUID()),
+            /WALLET_UNAVAILABLE/
+          )
+          assert.equal(
+            (await t.db.client.order.findUniqueOrThrow({ where: { id: a.orderId } })).status,
+            'pending_payment'
+          )
+          const stock = await t.db.client.testnetStock.findFirstOrThrow()
+          assert.equal(stock.activeOrderId, a.orderId)
+          assert.equal(stock.state, 'reserved')
+          assert.equal(
+            (
+              await t.db.client.digitalInventory.findUniqueOrThrow({
+                where: { listingId: t.f.listing.id }
+              })
+            ).availability,
+            'reserved'
+          )
+          assert.equal(await t.db.client.paymentIntentRequest.count(), 0)
+        }
+      } finally {
+        await t.close()
+      }
+    })
+  }
 }
 
 test('P0-4b: escrowProjection drift during Phase 2 RPC wait rejects funded reconcile with zero business DB writes', async () => {

@@ -551,25 +551,41 @@ export class PaymentIntentService {
         if ((await this.wallets.recoveryEpoch()) !== preparedEpoch)
           throw new DomainError('WALLET_UNAVAILABLE')
         await this.observer!.assertObservedSnapshot?.(tx, r.permit, s)
+        const currentRecord = await this.record(tx, id)
+        if (currentRecord.orderId !== original.orderId) throw new DomainError('STATE_CONFLICT')
         await tx.paymentIntentState.update({
           where: { intentId: id },
           data: { status, verification: json(s) }
         })
         const stock = await tx.testnetStock.findUniqueOrThrow({
-          where: { listingId: r.listingId }
+          where: { listingId: currentRecord.listingId }
         })
         return {
           intentId: id,
           status,
-          protection: stock.activeOrderId === r.orderId ? 'held' : 'released'
+          protection: stock.activeOrderId === currentRecord.orderId ? 'held' : 'released'
         }
       })
     } catch (e) {
-      if (canMarkReconciling)
-        await this.client.paymentIntentState.updateMany({
-          where: { intentId: id, status: { in: ['issued', 'cancellation_pending'] } },
-          data: { status: 'reconciling' }
-        })
+      if (canMarkReconciling) {
+        try {
+          await transact(this.client, async (tx) => {
+            await this.authenticated(auth, tx)
+            await this.lockOrder(tx, auth, original.orderId)
+            await tx.paymentIntentState.updateMany({
+              where: { intentId: id, status: { in: ['issued', 'cancellation_pending'] } },
+              data: { status: 'reconciling' }
+            })
+          })
+        } catch (markError) {
+          if (
+            !(e instanceof ChainVerificationError && e.kind === 'contradiction') &&
+            markError instanceof DomainError &&
+            markError.code === 'UNAUTHENTICATED'
+          )
+            throw markError
+        }
+      }
       if (e instanceof DomainError || e instanceof ChainVerificationError) throw e
       throw new DomainError('WALLET_UNAVAILABLE')
     }
