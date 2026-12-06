@@ -155,3 +155,77 @@ test('W09 stale ClamAV signatures pause checkNext admission while preserving qua
   assert.equal(errors.length, 1)
   assert.match(errors[0], /MALWARE_DATABASE_STALE/)
 })
+
+test('W09 worker forwards pre-checked freshness to checkNext without duplicate probes', async () => {
+  const { runFileCheckWorker } = await load()
+  const deps = dependencies()
+  let probes = 0
+  let receivedOptions = null
+  const checker = {
+    checkSignatureFreshness: async () => {
+      probes += 1
+      return { fresh: true, reason: 'FRESH', signatureDate: '2026-12-06T00:00:00.000Z' }
+    }
+  }
+  deps.service.checkNext = async (_c, _s, options) => {
+    deps.calls.push('checkNext')
+    receivedOptions = options
+    return null
+  }
+  await runFileCheckWorker({
+    ...deps,
+    checker,
+    once: true,
+    isStopped: () => false
+  })
+  assert.equal(probes, 1)
+  assert.deepEqual(receivedOptions, {
+    freshness: { fresh: true, reason: 'FRESH', signatureDate: '2026-12-06T00:00:00.000Z' }
+  })
+})
+
+test('W09 DockerFileChecker caches signature freshness for 30s and still enforces exact 7d cutoff', async () => {
+  const { DockerFileChecker, MAX_SIGNATURE_AGE_SECONDS, SIGNATURE_FRESHNESS_CACHE_MS } =
+    await import('../dist/delivery-files/check-worker.js')
+  const checker = new DockerFileChecker({
+    image: 'sha256:' + 'a'.repeat(64),
+    memoryBytes: 4_000_000_000,
+    cpus: 1,
+    pids: 32,
+    tmpBytes: 2_200_000_000,
+    wallSeconds: 120
+  })
+  let dockerCalls = 0
+  checker.docker = async () => {
+    dockerCalls += 1
+    return { code: 0, output: 'ClamAV 1.4.6/28194/Mon Dec  1 00:00:00 2026\n' }
+  }
+  const baseMs = Date.parse('2026-12-07T23:59:50.000Z')
+  const first = await checker.checkSignatureFreshness(MAX_SIGNATURE_AGE_SECONDS, () => new Date(baseMs))
+  assert.equal(first.fresh, true)
+  assert.equal(dockerCalls, 1)
+
+  // Within 30s TTL and still within 7 days -> cache hit, no extra docker run
+  const second = await checker.checkSignatureFreshness(
+    MAX_SIGNATURE_AGE_SECONDS,
+    () => new Date(baseMs + 5_000)
+  )
+  assert.equal(second.fresh, true)
+  assert.equal(dockerCalls, 1)
+
+  // Within 30s TTL but signatureDate just crossed the 7-day boundary -> immediately stale
+  const crossed = await checker.checkSignatureFreshness(
+    MAX_SIGNATURE_AGE_SECONDS,
+    () => new Date(baseMs + 15_000)
+  )
+  assert.equal(crossed.fresh, false)
+  assert.equal(crossed.reason, 'MALWARE_DATABASE_STALE')
+  assert.equal(dockerCalls, 1)
+
+  // After 30s TTL expires -> re-probes docker
+  await checker.checkSignatureFreshness(
+    MAX_SIGNATURE_AGE_SECONDS,
+    () => new Date(baseMs + 15_000 + SIGNATURE_FRESHNESS_CACHE_MS)
+  )
+  assert.equal(dockerCalls, 2)
+})

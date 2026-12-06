@@ -454,11 +454,17 @@ export class PrivateFileService {
       return rows.map((r) => r.id)
     })
   }
-  async checkNext(checker: PrivateFileChecker, scratchRoot: string) {
-    if (typeof checker.checkSignatureFreshness === 'function') {
-      const freshness = await checker.checkSignatureFreshness()
-      if (!freshness.fresh) return null
-    }
+  async checkNext(
+    checker: PrivateFileChecker,
+    scratchRoot: string,
+    options?: { freshness?: SignatureFreshness }
+  ) {
+    const freshness =
+      options?.freshness ??
+      (typeof checker.checkSignatureFreshness === 'function'
+        ? await checker.checkSignatureFreshness()
+        : undefined)
+    if (freshness && !freshness.fresh) return null
     const row = await transact(this.client, async (tx) => {
       const global = await this.quota.lock(tx)
       if (global.checking >= this.quota.budget.checkConcurrency) return null

@@ -5,6 +5,7 @@ import type { FileCheckReport, PrivateFileChecker, SignatureFreshness } from './
 
 const MAX_OUTPUT_BYTES = 65_536
 export const MAX_SIGNATURE_AGE_SECONDS = 7 * 86_400
+export const SIGNATURE_FRESHNESS_CACHE_MS = 30_000
 
 export function parseClamAvSignatureDate(versionOutput: string): Date | null {
   const text = versionOutput.trim()
@@ -52,6 +53,11 @@ export interface CheckerRuntime {
 }
 export class DockerFileChecker implements PrivateFileChecker {
   private readonly creating = new Map<string, { closed: Promise<void>; stop: () => void }>()
+  private freshnessCache: {
+    checkedAtMs: number
+    maxAgeSeconds: number
+    result: SignatureFreshness
+  } | null = null
 
   constructor(private readonly config: CheckerRuntime) {
     if (
@@ -120,6 +126,28 @@ export class DockerFileChecker implements PrivateFileChecker {
     maxAgeSeconds = MAX_SIGNATURE_AGE_SECONDS,
     now: () => Date = () => new Date()
   ): Promise<SignatureFreshness> {
+    const nowMs = now().getTime()
+    const cached = this.freshnessCache
+    if (
+      cached &&
+      cached.maxAgeSeconds === maxAgeSeconds &&
+      nowMs >= cached.checkedAtMs &&
+      nowMs - cached.checkedAtMs < SIGNATURE_FRESHNESS_CACHE_MS
+    ) {
+      if (cached.result.fresh && cached.result.signatureDate) {
+        const ageSeconds = (nowMs - Date.parse(cached.result.signatureDate)) / 1000
+        if (ageSeconds < -86_400 || ageSeconds > maxAgeSeconds) {
+          const stale: SignatureFreshness = {
+            fresh: false,
+            reason: 'MALWARE_DATABASE_STALE',
+            signatureDate: cached.result.signatureDate
+          }
+          this.freshnessCache = { checkedAtMs: nowMs, maxAgeSeconds, result: stale }
+          return stale
+        }
+      }
+      return cached.result
+    }
     const result = await this.docker(
       [
         'run',
@@ -149,17 +177,25 @@ export class DockerFileChecker implements PrivateFileChecker {
       ],
       15
     )
-    if (result.code !== 0) return { fresh: false, reason: 'MALWARE_ENGINE_UNAVAILABLE' }
-    const signatureDate = parseClamAvSignatureDate(result.output)
-    if (!signatureDate) return { fresh: false, reason: 'MALWARE_DATABASE_UNAVAILABLE' }
-    const ageSeconds = (now().getTime() - signatureDate.getTime()) / 1000
-    if (ageSeconds < -86_400 || ageSeconds > maxAgeSeconds)
-      return {
-        fresh: false,
-        reason: 'MALWARE_DATABASE_STALE',
-        signatureDate: signatureDate.toISOString()
+    let freshness: SignatureFreshness
+    if (result.code !== 0) freshness = { fresh: false, reason: 'MALWARE_ENGINE_UNAVAILABLE' }
+    else {
+      const signatureDate = parseClamAvSignatureDate(result.output)
+      if (!signatureDate) freshness = { fresh: false, reason: 'MALWARE_DATABASE_UNAVAILABLE' }
+      else {
+        const ageSeconds = (nowMs - signatureDate.getTime()) / 1000
+        freshness =
+          ageSeconds < -86_400 || ageSeconds > maxAgeSeconds
+            ? {
+                fresh: false,
+                reason: 'MALWARE_DATABASE_STALE',
+                signatureDate: signatureDate.toISOString()
+              }
+            : { fresh: true, reason: 'FRESH', signatureDate: signatureDate.toISOString() }
       }
-    return { fresh: true, reason: 'FRESH', signatureDate: signatureDate.toISOString() }
+    }
+    this.freshnessCache = { checkedAtMs: nowMs, maxAgeSeconds, result: freshness }
+    return freshness
   }
   async terminate(id: string) {
     // NoSuch while creation/start is in flight is not termination evidence.

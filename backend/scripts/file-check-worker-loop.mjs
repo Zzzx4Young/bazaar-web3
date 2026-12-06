@@ -71,6 +71,7 @@ export async function runFileCheckWorker({
       }
       if (!isStopped()) {
         let admit = true
+        let freshness
         if (checkAdmission) {
           const admission = await checkAdmission()
           if (admission && admission.ok === false) {
@@ -78,13 +79,14 @@ export async function runFileCheckWorker({
             report(new Error(admission.reason ?? 'WORKER_ADMISSION_PAUSED'))
           }
         } else if (typeof checker?.checkSignatureFreshness === 'function') {
-          const freshness = await checker.checkSignatureFreshness()
+          freshness = await checker.checkSignatureFreshness()
           if (!freshness.fresh) {
             admit = false
             report(new Error(freshness.reason))
           }
         }
-        if (admit && !isStopped()) job = await service.checkNext(checker, scratchRoot)
+        if (admit && !isStopped())
+          job = await service.checkNext(checker, scratchRoot, freshness ? { freshness } : undefined)
       }
     } catch (error) {
       report(error)
