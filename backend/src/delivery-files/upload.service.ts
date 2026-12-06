@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { mkdir, rm } from 'node:fs/promises'
+import { chmod, mkdir, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import type { Readable } from 'node:stream'
@@ -12,8 +12,22 @@ import { requestHash } from '../orders/order-idempotency.js'
 import { web3Policy } from '../web3/web3-policy.js'
 import { PrivateFileQuotaService, type PrivateFileBudget } from './quota.service.js'
 import { validZipCoverage } from './check-report.js'
-import { processIdentity, processHasExited } from './process-identity.js'
+import {
+  isForeignProcessScope,
+  processIdentity,
+  processHasExited
+} from './process-identity.js'
 import { byteGuard, type PrivateObjectStore, type ObjectReceipt } from './object-store.js'
+import {
+  assertPublicationOpening,
+  type PublicationRuntimeConfig
+} from '../auth/publication-runtime.js'
+
+export interface SignatureFreshness {
+  fresh: boolean
+  reason: string
+  signatureDate?: string
+}
 
 export type PrivatePurpose = 'delivery' | 'evidence'
 export interface FileCheckReport {
@@ -37,7 +51,15 @@ export interface PrivateFileChecker {
     options?: { wallMs: number; signal: AbortSignal }
   ): Promise<FileCheckReport>
   terminate(jobId: string): Promise<boolean>
+  checkSignatureFreshness?(): Promise<SignatureFreshness>
 }
+const DEFERRED_SCANNER_REASONS = new Set([
+  'MALWARE_DATABASE_STALE',
+  'MALWARE_DATABASE_UNAVAILABLE',
+  'MALWARE_ENGINE_UNAVAILABLE'
+])
+const CHECK_LEASE_GRACE_MS = 30_000
+const RECEIVE_LEASE_GRACE_MS = 60_000
 const hash = (s: string) => createHash('sha256').update(s).digest('hex')
 const json = (value: unknown) => value as Prisma.InputJsonValue
 const types: Record<string, { extension: string[]; max: number }> = {
@@ -53,7 +75,8 @@ export class PrivateFileService {
     private readonly store: PrivateObjectStore,
     budget: PrivateFileBudget,
     private readonly secret: Buffer,
-    private readonly now: () => Date = () => new Date()
+    private readonly now: () => Date = () => new Date(),
+    private readonly publication?: PublicationRuntimeConfig
   ) {
     if (!secret || secret.length < 32) throw new Error('Private upload key is required')
     this.quota = new PrivateFileQuotaService(budget)
@@ -181,7 +204,10 @@ export class PrivateFileService {
     return row
   }
   async receive(id: string, token: string, source: Readable, contentType: string) {
+    await assertPublicationOpening(this.publication)
     const row = await transact(this.client, async (tx) => {
+      const recovery = await tx.privateRecoveryState.findUnique({ where: { singleton: true } })
+      if (recovery && recovery.status !== 'active') throw new DomainError('WALLET_UNAVAILABLE')
       await this.quota.lock(tx)
       const row = await this.upload(tx, id),
         actual = hash(token)
@@ -315,42 +341,96 @@ export class PrivateFileService {
   private async audit(tx: Transaction, id: string, action: string, details: object) {
     await tx.privateFileAudit.create({ data: { uploadId: id, action, details: json(details) } })
   }
+  private receiveOwnerReapable(row: PrivateUpload, now: Date): boolean {
+    if (row.receiveStopped) return true
+    if (
+      processHasExited({
+        scope: row.receiveOwnerScope,
+        pid: row.receiveOwnerPid,
+        start: row.receiveOwnerStart
+      })
+    )
+      return true
+    return (
+      isForeignProcessScope(row.receiveOwnerScope) &&
+      row.expiresAt.getTime() + RECEIVE_LEASE_GRACE_MS <= now.getTime()
+    )
+  }
+  private checkOwnerReapable(row: PrivateUpload, now: Date): boolean {
+    if (row.checkOwnerStopped) return true
+    if (
+      processHasExited({
+        scope: row.checkOwnerScope,
+        pid: row.checkOwnerPid,
+        start: row.checkOwnerStart
+      })
+    )
+      return true
+    return (
+      isForeignProcessScope(row.checkOwnerScope) &&
+      row.checkDeadlineAt !== null &&
+      row.checkDeadlineAt.getTime() + CHECK_LEASE_GRACE_MS <= now.getTime()
+    )
+  }
   async cleanupUpload(id: string) {
-    return transact(this.client, async (tx) => {
+    // Phase 1: Fence cleanup state under advisory lock without holding it across S3 I/O.
+    const target = await transact(this.client, async (tx) => {
       await this.quota.lock(tx)
       const row = await this.upload(tx, id)
-      if (row.status === 'cleaned') return
+      if (row.status === 'cleaned') return null
       // Completion is fenced by this same row lock; multipart uploads are aborted before release.
       if (
-        !['cleanup_pending', 'rejected', 'check_timeout', 'expired'].includes(row.status) ||
+        !['cleanup_pending', 'deleting', 'rejected', 'check_timeout', 'expired'].includes(
+          row.status
+        ) ||
         (await tx.privateFileVersion.count({ where: { uploadId: id } }))
       )
         throw new DomainError('STATE_CONFLICT')
-      if (
-        !row.receiveStopped &&
-        !processHasExited({
-          scope: row.receiveOwnerScope,
-          pid: row.receiveOwnerPid,
-          start: row.receiveOwnerStart
+      if (!this.receiveOwnerReapable(row, this.now())) throw new DomainError('STATE_CONFLICT')
+      if (row.status !== 'deleting')
+        await tx.privateUpload.update({
+          where: { id },
+          data: { status: 'deleting', failureReason: row.failureReason ?? row.status }
         })
+      return {
+        objectKey: row.objectKey,
+        reason: row.failureReason ?? row.status
+      }
+    })
+    if (!target) return
+    // Phase 2: Perform bounded-timeout object/multipart deletion outside the global advisory lock.
+    await this.store.deleteAndConfirm(target.objectKey)
+    // Phase 3: Re-acquire advisory lock to release quota only after confirmed deletion.
+    await transact(this.client, async (tx) => {
+      await this.quota.lock(tx)
+      const current = await this.upload(tx, id)
+      if (current.status === 'cleaned') return
+      if (
+        current.status !== 'deleting' ||
+        (await tx.privateFileVersion.count({ where: { uploadId: id } }))
       )
         throw new DomainError('STATE_CONFLICT')
-      await this.store.deleteAndConfirm(row.objectKey)
       await tx.privateFileQuota.update({
-        where: { accountId: row.accountId },
-        data: { reservedBytes: { decrement: row.declaredBytes }, activeUploads: { decrement: 1 } }
+        where: { accountId: current.accountId },
+        data: {
+          reservedBytes: { decrement: current.declaredBytes },
+          activeUploads: { decrement: 1 }
+        }
       })
       await tx.privateFileGlobal.update({
         where: { singleton: true },
-        data: { reservedBytes: { decrement: row.declaredBytes }, activeUploads: { decrement: 1 } }
+        data: {
+          reservedBytes: { decrement: current.declaredBytes },
+          activeUploads: { decrement: 1 }
+        }
       })
       await tx.privateUpload.update({
         where: { id },
         data: { status: 'cleaned', cleanedAt: this.now() }
       })
       await this.audit(tx, id, 'deleted', {
-        reason: row.failureReason ?? row.status,
-        bytes: row.declaredBytes
+        reason: current.failureReason ?? target.reason,
+        bytes: current.declaredBytes
       })
     })
   }
@@ -375,6 +455,10 @@ export class PrivateFileService {
     })
   }
   async checkNext(checker: PrivateFileChecker, scratchRoot: string) {
+    if (typeof checker.checkSignatureFreshness === 'function') {
+      const freshness = await checker.checkSignatureFreshness()
+      if (!freshness.fresh) return null
+    }
     const row = await transact(this.client, async (tx) => {
       const global = await this.quota.lock(tx)
       if (global.checking >= this.quota.budget.checkConcurrency) return null
@@ -456,7 +540,8 @@ export class PrivateFileService {
         throw new DomainError('STATE_CONFLICT')
     }
     try {
-      await mkdir(dir, { recursive: true, mode: 0o700 })
+      await mkdir(dir, { recursive: true, mode: 0o755 })
+      await chmod(dir, 0o755)
       const guard = byteGuard(row.actualBytes!)
       await pipeline(
         await this.store.read(row.objectKey, abort.signal),
@@ -464,6 +549,7 @@ export class PrivateFileService {
         createWriteStream(path, { flags: 'wx', mode: 0o444 }),
         { signal: abort.signal }
       )
+      await chmod(path, 0o444)
       const staged = guard.receipt()
       if (staged.sha256 !== row.sha256) throw new DomainError('FILE_UNAVAILABLE')
       await currentTask()
@@ -554,6 +640,31 @@ export class PrivateFileService {
         (current.checkCancelRequested || current.checkDeadlineAt! <= this.now())
       )
         report = { status: 'timeout', reason: 'CHECK_TIMEOUT', processStopped: true }
+      // Stale/unavailable ClamAV signatures must pause scanning and preserve quarantined
+      // user uploads rather than rejecting and permanently deleting them.
+      if (report.status === 'rejected' && DEFERRED_SCANNER_REASONS.has(report.reason)) {
+        await tx.privateFileCheck.create({
+          data: { id: row.checkId!, uploadId: row.id, report: json(report) }
+        })
+        await tx.privateUpload.update({
+          where: { id: row.id },
+          data: {
+            status: 'quarantined',
+            queuedAt: this.now(),
+            failureReason: null,
+            checkOwnerStopped: true
+          }
+        })
+        await tx.privateFileGlobal.update({
+          where: { singleton: true },
+          data: { checking: { decrement: 1 }, queued: { increment: 1 } }
+        })
+        await this.audit(tx, row.id, 'check_deferred', {
+          checkId: row.checkId,
+          reason: report.reason
+        })
+        return { uploadId: row.id, status: 'quarantined', downloadEnabled: false }
+      }
       const clean = report.status === 'clean',
         status = clean ? 'ready' : report.status === 'timeout' ? 'check_timeout' : 'rejected'
       await tx.privateFileCheck.create({
@@ -626,15 +737,7 @@ export class PrivateFileService {
       if (!(await checker.terminate(row.checkId))) throw new DomainError('FILE_UNAVAILABLE')
       const current = await this.client.privateUpload.findUniqueOrThrow({ where: { id: row.id } })
       if (current.status !== 'checking') continue
-      if (
-        !current.checkOwnerStopped &&
-        !processHasExited({
-          scope: current.checkOwnerScope,
-          pid: current.checkOwnerPid,
-          start: current.checkOwnerStart
-        })
-      )
-        continue
+      if (!this.checkOwnerReapable(current, this.now())) continue
       await rm(resolve(scratchRoot, row.checkId), { recursive: true, force: true })
       await this.finishCheck(row, {
         status: 'timeout',

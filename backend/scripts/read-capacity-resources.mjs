@@ -8,7 +8,8 @@ import { posix } from 'node:path'
 export async function readCapacityResources({
   readFile = fsReadFile,
   readlink = fsReadlink,
-  availableParallelism = osParallelism
+  availableParallelism = osParallelism,
+  cgroupPath = null
 } = {}) {
   // Linux proc_ns.h PROC_CGROUP_INIT_INO = 0xEFFFFFFB. A private namespace
   // virtualizes '/' and can conceal stricter ancestors despite a root mount.
@@ -103,7 +104,22 @@ export async function readCapacityResources({
       throw new Error(
         `Cannot detect ${controller} capacity: no full hierarchy mount; ancestor limits unobservable (/proc/self/cgroup, /proc/self/mountinfo)`
       )
-    return { ...mount, group: member.path, path: posix.resolve(mount.mount, '.' + member.path) }
+    const group = cgroupPath ? absolute(cgroupPath, 'cgroupPath') : member.path
+    return { ...mount, group, path: posix.resolve(mount.mount, '.' + group) }
+  }
+  async function controllerDisabledInV2(path, controller, mount) {
+    if (path === mount) return false
+    const parentSubtree = await read(posix.join(posix.dirname(path), 'cgroup.subtree_control'), true)
+    if (parentSubtree !== null) {
+      const enabled = parentSubtree.split(/\s+/).filter(Boolean)
+      return !enabled.includes(controller)
+    }
+    const controllers = await read(posix.join(path, 'cgroup.controllers'), true)
+    if (controllers !== null) {
+      const available = controllers.split(/\s+/).filter(Boolean)
+      return !available.includes(controller)
+    }
+    return false
   }
   function ancestors({ path, mount }) {
     const paths = []
@@ -122,7 +138,28 @@ export async function readCapacityResources({
     const root = version === 2 && path === memoryHierarchy.mount
     const limitSource = posix.join(path, version === 2 ? 'memory.max' : 'memory.limit_in_bytes')
     const usageSource = posix.join(path, version === 2 ? 'memory.current' : 'memory.usage_in_bytes')
-    const rawLimit = await read(limitSource, root)
+    let rawLimit
+    try {
+      rawLimit = await read(limitSource, root)
+    } catch (error) {
+      if (
+        version === 2 &&
+        !root &&
+        error?.cause?.code === 'ENOENT' &&
+        (await controllerDisabledInV2(path, 'memory', memoryHierarchy.mount))
+      ) {
+        memory.push({
+          version,
+          group,
+          path,
+          limitSource,
+          limitBytes: null,
+          reason: 'v2 controller not enabled in subtree_control'
+        })
+        continue
+      }
+      throw error
+    }
     if (rawLimit === null) {
       memory.push({
         version,
@@ -161,7 +198,28 @@ export async function readCapacityResources({
     const { version, group } = cpuHierarchy
     const root = version === 2 && path === cpuHierarchy.mount
     const quotaSource = posix.join(path, version === 2 ? 'cpu.max' : 'cpu.cfs_quota_us')
-    const rawQuota = await read(quotaSource, root)
+    let rawQuota
+    try {
+      rawQuota = await read(quotaSource, root)
+    } catch (error) {
+      if (
+        version === 2 &&
+        !root &&
+        error?.cause?.code === 'ENOENT' &&
+        (await controllerDisabledInV2(path, 'cpu', cpuHierarchy.mount))
+      ) {
+        cpu.push({
+          version,
+          group,
+          path,
+          quotaSource,
+          cpus: null,
+          reason: 'v2 controller not enabled in subtree_control'
+        })
+        continue
+      }
+      throw error
+    }
     if (rawQuota === null) {
       cpu.push({ version, group, path, quotaSource, cpus: null, reason: 'v2 hierarchy root' })
       continue

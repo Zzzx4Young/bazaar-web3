@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { DomainError } from '../dist/common/domain-error.js'
+import { runFileCheckWorker } from './file-check-worker-loop.mjs'
 import { readConfig } from '../dist/config.js'
 import { DatabaseService } from '../dist/database/database.service.js'
 import { PrivateFileService } from '../dist/delivery-files/upload.service.js'
@@ -26,26 +26,14 @@ process.on('SIGINT', () => {
   stopped = true
 })
 try {
-  do {
-    await service.reapChecks(checker, privateFiles.scratchRoot)
-    const expired = await service.expireUploads()
-    const pending = await db.client.privateUpload.findMany({
-      where: { status: { in: ['cleanup_pending', 'expired', 'rejected', 'check_timeout'] } },
-      take: 20,
-      select: { id: true }
-    })
-    for (const id of new Set([...expired, ...pending.map((r) => r.id)])) {
-      try {
-        await service.cleanupUpload(id)
-      } catch (error) {
-        if (!(error instanceof DomainError) || error.code !== 'STATE_CONFLICT') throw error
-        // A live receiver has not acknowledged stopping yet. Keep its reservation.
-      }
-    }
-    const job = await service.checkNext(checker, privateFiles.scratchRoot)
-    if (process.argv.includes('--once')) break
-    if (!job && !stopped) await new Promise((done) => setTimeout(done, 1000))
-  } while (!stopped)
+  await runFileCheckWorker({
+    service,
+    client: db.client,
+    checker,
+    scratchRoot: privateFiles.scratchRoot,
+    once: process.argv.includes('--once'),
+    isStopped: () => stopped
+  })
 } finally {
   await db.onModuleDestroy()
 }

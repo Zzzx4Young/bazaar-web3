@@ -35,6 +35,25 @@ try {
       })
   }
 } finally {
-  await run('sudo', ['-n', 'docker', 'compose', ...composeProjectArgs(process.env.COMPOSE_PROJECT_NAME), '-f', 'infra/compose.yaml', '--profile', 'test', 'stop', 'postgres-test'], root)
+  const cleanupCode = await run(
+    'sudo',
+    [
+      '-n',
+      'docker',
+      'compose',
+      ...composeProjectArgs(process.env.COMPOSE_PROJECT_NAME),
+      '-f',
+      'infra/compose.yaml',
+      '--profile',
+      'test',
+      'stop',
+      'postgres-test'
+    ],
+    root
+  )
+  if (cleanupCode !== 0) {
+    console.error(`Failed to stop postgres-test: exit ${cleanupCode}`)
+    if (code === 0) code = cleanupCode
+  }
 }
 process.exitCode = code

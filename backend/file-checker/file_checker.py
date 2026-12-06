@@ -19,6 +19,7 @@ import zipfile
 import zlib
 
 MAX_ENTRIES = 10000
+CLAMAV_MAX_FILES = MAX_ENTRIES + 500
 MAX_ENTRY = 500000000
 MAX_TOTAL = 2000000000
 MAX_RATIO = 100
@@ -296,7 +297,7 @@ def malware(path, zip_archive=False):
     # check_zip still independently rejects actual expansion above 2GB.
     scan_budget = 2500000000 if zip_archive else 2000000000
     arguments = ['clamscan', '--no-summary', '--stdout', '--disable-cache', '--max-filesize=500000000',
-                          f'--max-scansize={scan_budget}', '--max-files=10000', '--max-recursion=10',
+                          f'--max-scansize={scan_budget}', f'--max-files={CLAMAV_MAX_FILES}', '--max-recursion=10',
                           '--max-scantime=120000', '--alert-exceeds-max=yes', '--alert-encrypted=yes']
     code, scan = run_limited(arguments + [path])
     if b'Heuristics.Limits.Exceeded' in scan:
@@ -342,6 +343,15 @@ def main():
     print(json.dumps(report, separators=(',', ':')))
 
 
+def _handle_timeout(_signum, _frame):
+    raise SystemExit(124)
+
+
+def install_timeout_handler(seconds=120):
+    signal.signal(signal.SIGALRM, _handle_timeout)
+    signal.alarm(seconds)
+
+
 if __name__ == '__main__':
-    signal.alarm(120)
+    install_timeout_handler(120)
     main()

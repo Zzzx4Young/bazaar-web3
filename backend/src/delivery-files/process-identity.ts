@@ -41,3 +41,6 @@ export function processHasExited(owner: {
     return Boolean(e && typeof e === 'object' && 'code' in e && e.code === 'ENOENT')
   }
 }
+export function isForeignProcessScope(scope: string | null): boolean {
+  return !scope || scope !== processIdentity().scope
+}
