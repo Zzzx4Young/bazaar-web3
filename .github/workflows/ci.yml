@@ -183,6 +183,9 @@ jobs:
           T10_RECOVERY: '1'
           T10_CUSTODY: '1'
           T09_FULL_EVIDENCE_DIR: ${{ runner.temp }}/web3-browser
+      - name: Four-order combined recovery regression
+        working-directory: backend
+        run: npm run test:recovery:four-order
       - name: Web3 public diagnostics
         if: always()
         uses: actions/upload-artifact@v4
