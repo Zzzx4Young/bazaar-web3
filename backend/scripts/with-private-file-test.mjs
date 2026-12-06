@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
+import { createStreamRedactor } from './stream-redactor.mjs'
 const dir = await mkdtemp(join(tmpdir(), 'bazaar-private-garage-')),
   project = 'bazaar-private-' + randomBytes(6).toString('hex')
 const rpc = join(dir, 'rpc'),
@@ -87,12 +88,18 @@ try {
   const args = process.argv.slice(2)
   if (!args.length) throw new Error('Specify isolated test command')
   const child = spawn(args[0], args.slice(1), { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] })
-  for (const stream of [child.stdout, child.stderr])
-    stream.on('data', (b) =>
-      process.stdout.write(
-        String(b).replaceAll(secret, '[PRIVATE_TEST_SECRET]').replaceAll(id, '[PRIVATE_TEST_KEY]')
-      )
-    )
+  const replacements = [
+    [secret, '[PRIVATE_TEST_SECRET]'],
+    [id, '[PRIVATE_TEST_KEY]']
+  ]
+  for (const [stream, sink] of [
+    [child.stdout, (text) => process.stdout.write(text)],
+    [child.stderr, (text) => process.stderr.write(text)]
+  ]) {
+    const redactor = createStreamRedactor(replacements, sink)
+    stream.on('data', (chunk) => redactor.push(chunk))
+    stream.on('end', () => redactor.end())
+  }
   code = await new Promise((done, reject) => {
     child.once('error', reject)
     child.once('exit', (n) => done(n ?? 1))

@@ -10,9 +10,11 @@ import { DomainError } from '../common/domain-error.js'
 import type { Web3Config } from '../web3/web3-types.js'
 import type { PrivateObjectStore } from './object-store.js'
 import {
+  assertFreshDeliveryProjection,
   bytes32,
   checkedVersion,
   commitment,
+  defaultCheckpointFreshnessMs,
   deliveryContext,
   exactFirst,
   fileManifest,
@@ -124,7 +126,8 @@ export class SupplementPublicationService {
     private readonly config: Web3Config,
     private readonly store: PrivateObjectStore,
     private readonly now: () => Date = () => new Date(),
-    private readonly privateLedger?: PrivateLifecycleLedger
+    private readonly privateLedger?: PrivateLifecycleLedger,
+    private readonly checkpointFreshnessMs: number = defaultCheckpointFreshnessMs
   ) {}
   async createChallenge(
     orderId: string,
@@ -144,6 +147,13 @@ export class SupplementPublicationService {
       await requireFileActor(tx, actorId)
       if (c.order.sellerId !== actorId) throw new DomainError('FORBIDDEN')
       await exactFirst(tx, c)
+      await assertFreshDeliveryProjection(
+        c,
+        this.config,
+        this.now(),
+        this.privateLedger,
+        this.checkpointFreshnessMs
+      )
       const previous = await tx.supplementChallenge.findUnique({
         where: { actorId_key: { actorId, key } }
       })
@@ -245,6 +255,13 @@ export class SupplementPublicationService {
         return result
       }
       await exactFirst(tx, c)
+      await assertFreshDeliveryProjection(
+        c,
+        this.config,
+        this.now(),
+        this.privateLedger,
+        this.checkpointFreshnessMs
+      )
       if (this.now().getTime() >= challenge.expiresAt.getTime())
         throw new DomainError('STATE_CONFLICT')
       const v = await checkedVersion(tx, orderId, versionId, actorId, 'delivery')

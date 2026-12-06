@@ -67,6 +67,7 @@ export class TestnetController {
   @Post('orders/:id/terms') @HttpCode(200) @Header('Cache-Control', 'no-store')
   async terms(@Param('id') id: string, @Body() body: unknown, @Req() request: AuthRequest) {
     objectInput(body, [], [])
+    await this.auth.rateLimitWalletRead(request.auth.account.id, request.ip, 'terms')
     const orderId = idInput(id)
     const snapshot = await existingOrderTerms(this.db.client, request.auth.account.id, orderId)
     const [terms, intent] = await Promise.all([

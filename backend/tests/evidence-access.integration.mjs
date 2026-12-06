@@ -314,6 +314,51 @@ test('F03: refund preserves evidence reads but delivery references never mint by
     const originalOrder = await t.db.client.order.findUniqueOrThrow({ where: { id: t.orderId } })
     const raw = await t.version('delivery'),
       attachment = await t.version()
+    await assert.rejects(
+      submit(t, t.f.seller, { ...consent, deliveryReferenceId: raw.id }),
+      /STATE_CONFLICT/
+    )
+    const mappingId = randomUUID()
+    await t.db.client.deliveryMapping.create({
+      data: {
+        id: mappingId,
+        actorId: t.f.seller,
+        orderId: t.orderId,
+        key: 'supplement:' + randomUUID(),
+        versionId: raw.id,
+        chainId: t.config.chainId,
+        escrow: t.config.escrow,
+        chainOrderId: '0x' + '11'.repeat(32),
+        credentialId: '0x' + '22'.repeat(32),
+        deliveryVersion: '0x' + '33'.repeat(32),
+        manifestCommitment: '0x' + '44'.repeat(32),
+        salt: 'a'.repeat(64),
+        manifest: {},
+        permit: {}
+      }
+    })
+    const authorizationId = randomUUID()
+    await t.db.client.supplementChallenge.create({
+      data: {
+        id: authorizationId,
+        orderId: t.orderId,
+        actorId: t.f.seller,
+        key: 'supplement-challenge:' + randomUUID(),
+        mappingId,
+        message: {},
+        expiresAt: new Date(Date.now() + 300000)
+      }
+    })
+    await t.db.client.supplementPublication.create({
+      data: {
+        authorizationId,
+        orderId: t.orderId,
+        mappingId,
+        actorId: t.f.seller,
+        signature: '0x' + '55'.repeat(65),
+        evidence: {}
+      }
+    })
     const reference = await submit(t, t.f.seller, { ...consent, deliveryReferenceId: raw.id })
     const evidence = await submit(t, t.f.seller, { ...consent, versionId: attachment.id })
     await t.db.client.order.update({ where: { id: t.orderId }, data: { status: 'refunded' } })

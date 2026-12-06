@@ -13,6 +13,8 @@ import { stable } from '../web3/chain-observer.js'
 import type { Web3Config, OrderTerms } from '../web3/web3-types.js'
 import type { ObservedOrder } from '../web3/escrow-state.js'
 import type { PrivateObjectStore } from './object-store.js'
+import type { PrivateLifecycleLedger } from './deletion-ledger.js'
+export const defaultCheckpointFreshnessMs = 300_000
 export const json = (v: unknown) => JSON.parse(stable(v)) as Prisma.InputJsonValue
 export const digest = (v: unknown) => createHash('sha256').update(stable(v)).digest('hex')
 export const bytes32 = (id: string) =>
@@ -147,6 +149,20 @@ export async function exactFirst(tx: Transaction, c: Awaited<ReturnType<typeof d
   if (!['Delivered', 'Disputed', 'Released'].includes(c.state.state))
     throw new DomainError('STATE_CONFLICT')
   return resolveFirstMapping(tx, c)
+}
+export async function assertFreshDeliveryProjection(
+  c: Awaited<ReturnType<typeof deliveryContext>>,
+  config: Web3Config,
+  now: Date,
+  privateLedger?: PrivateLifecycleLedger,
+  freshnessMs = defaultCheckpointFreshnessMs
+) {
+  if (privateLedger) {
+    const terminal = await privateLedger.find('terminal', chainScope(config) + ':' + c.order.id)
+    if (terminal?.payload.state === 'Refunded') throw new DomainError('STATE_CONFLICT')
+  }
+  if (c.state.state !== 'Released' && now.getTime() - c.cursor.updatedAt.getTime() > freshnessMs)
+    throw new DomainError('WALLET_UNAVAILABLE')
 }
 export async function resolveFirstMappingIdentity(
   tx: Transaction,

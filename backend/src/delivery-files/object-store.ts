@@ -148,7 +148,8 @@ export class GaragePrivateObjectStore implements PrivateObjectStore {
     const parts: { PartNumber: number; ETag: string }[] = [],
       digest = createHash('sha256')
     let bytes = 0,
-      buffered = Buffer.alloc(0)
+      bufferedBytes = 0
+    let bufferedChunks: Buffer[] = []
     const upload = async (part: Buffer) => {
       await canContinue?.()
       const number = parts.length + 1
@@ -174,17 +175,28 @@ export class GaragePrivateObjectStore implements PrivateObjectStore {
         digest.update(chunk)
         let offset = 0
         while (offset < chunk.length) {
-          const count = Math.min(8_000_000 - buffered.length, chunk.length - offset)
-          buffered = Buffer.concat([buffered, chunk.subarray(offset, offset + count)])
+          const count = Math.min(8_000_000 - bufferedBytes, chunk.length - offset)
+          bufferedChunks.push(chunk.subarray(offset, offset + count))
+          bufferedBytes += count
           offset += count
-          if (buffered.length === 8_000_000) {
-            await upload(buffered)
-            buffered = Buffer.alloc(0)
+          if (bufferedBytes === 8_000_000) {
+            await upload(
+              bufferedChunks.length === 1
+                ? bufferedChunks[0]
+                : Buffer.concat(bufferedChunks, bufferedBytes)
+            )
+            bufferedChunks = []
+            bufferedBytes = 0
           }
         }
       }
       if (bytes !== exactBytes) throw new DomainError('INVALID_INPUT')
-      if (buffered.length) await upload(buffered)
+      if (bufferedBytes > 0)
+        await upload(
+          bufferedChunks.length === 1
+            ? bufferedChunks[0]
+            : Buffer.concat(bufferedChunks, bufferedBytes)
+        )
       const receipt = { bytes, sha256: digest.digest('hex') }
       const finish = async () => {
         await this.client.send(
@@ -228,7 +240,8 @@ export class GaragePrivateObjectStore implements PrivateObjectStore {
     // Abort every upload for this exact opaque key, including an initiation whose
     // response was lost. A fenced completion cannot race with cleanup.
     const list = await this.client.send(
-      new ListMultipartUploadsCommand({ Bucket: this.config.bucket, Prefix: key, MaxUploads: 1000 })
+      new ListMultipartUploadsCommand({ Bucket: this.config.bucket, Prefix: key, MaxUploads: 1000 }),
+      { abortSignal: AbortSignal.timeout(10000) }
     )
     if (list.IsTruncated) throw new Error('Private multipart cleanup requires continuation')
     for (const upload of list.Uploads ?? []) {
@@ -238,17 +251,23 @@ export class GaragePrivateObjectStore implements PrivateObjectStore {
           Bucket: this.config.bucket,
           Key: key,
           UploadId: upload.UploadId
-        })
+        }),
+        { abortSignal: AbortSignal.timeout(10000) }
       )
     }
     const after = await this.client.send(
-      new ListMultipartUploadsCommand({ Bucket: this.config.bucket, Prefix: key, MaxUploads: 1000 })
+      new ListMultipartUploadsCommand({ Bucket: this.config.bucket, Prefix: key, MaxUploads: 1000 }),
+      { abortSignal: AbortSignal.timeout(10000) }
     )
     if (after.IsTruncated || after.Uploads?.some((u) => u.Key === key))
       throw new Error('Private multipart cleanup not confirmed')
-    await this.client.send(new DeleteObjectCommand({ Bucket: this.config.bucket, Key: key }))
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.config.bucket, Key: key }), {
+      abortSignal: AbortSignal.timeout(10000)
+    })
     try {
-      await this.client.send(new HeadObjectCommand({ Bucket: this.config.bucket, Key: key }))
+      await this.client.send(new HeadObjectCommand({ Bucket: this.config.bucket, Key: key }), {
+        abortSignal: AbortSignal.timeout(10000)
+      })
     } catch (e) {
       if (
         e &&

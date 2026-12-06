@@ -1007,10 +1007,21 @@ for (const outcome of ['invalid', 'funded']) test(`W01 independent ${outcome} co
       await resolve(...args)
       if (fail) { fail = false; throw new Error('business transaction abort after durable independent resolution') }
     }
-    const mark = t.db.client.paymentIntentState.updateMany.bind(t.db.client.paymentIntentState)
-    t.db.client.paymentIntentState.updateMany = async () => { throw new Error('business database unavailable for failure marker') }
-    try { await assert.rejects(t.service.reconcile(t.user, a.intentId), /business database unavailable/) }
-    finally { t.db.client.paymentIntentState.updateMany = mark }
+    const origClient = t.service.client
+    let markerAttempts = 0
+    t.service.client = t.db.client.$extends({
+      query: {
+        paymentIntentState: {
+          async updateMany() {
+            markerAttempts += 1
+            throw new Error('business database unavailable for failure marker')
+          }
+        }
+      }
+    })
+    try { await assert.rejects(t.service.reconcile(t.user, a.intentId), /WALLET_UNAVAILABLE/) }
+    finally { t.service.client = origClient }
+    assert.equal(markerAttempts, 1)
     assert.equal((await t.db.client.paymentIntentState.findUniqueOrThrow({where:{intentId:a.intentId}})).status, 'issued')
     assert.equal((await t.security.client.$queryRaw`SELECT "outcome" FROM "PaymentLedgerResolution"`)[0].outcome, outcome)
     await assert.rejects(t.service.read(t.user, a.intentId), /WALLET_UNAVAILABLE/)

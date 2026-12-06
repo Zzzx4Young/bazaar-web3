@@ -848,7 +848,7 @@ test('T08 review P2: a disabled seller cannot revoke the active buyer finalized 
   }
 })
 
-test('T08/A27: missing accepted H manifest prevents links; RPC staleness alone preserves established entitlement', async () => {
+test('T08/A27/W11: stale checkpoint blocks new links on non-finalized states; missing H manifest blocks links', async () => {
   const t = await deliveryFixture()
   try {
     const a = await t.version(),
@@ -857,6 +857,15 @@ test('T08/A27: missing accepted H manifest prevents links; RPC staleness alone p
     await t.db.client.scanCheckpoint.update({
       where: { scope: t.scope },
       data: { updatedAt: new Date(Date.now() - 3600000) }
+    })
+    await assert.rejects(
+      t.access.authorizeDownload(t.orderId, a.id, t.f.buyer),
+      /WALLET_UNAVAILABLE/
+    )
+    assert.equal(await t.db.client.downloadGrant.count(), 0)
+    await t.db.client.scanCheckpoint.update({
+      where: { scope: t.scope },
+      data: { updatedAt: new Date() }
     })
     assert.ok((await t.access.authorizeDownload(t.orderId, a.id, t.f.buyer)).url)
     await t.db.client.chainSnapshot.deleteMany()
@@ -909,6 +918,7 @@ test('T08/A10: exact challenge expiry cannot be renewed through idempotent retri
     const c = await t.publication.createChallenge(t.orderId, b.id, t.f.seller, 'b'),
       sig = await t.w.signTypedData(c.typedData)
     t.advance(300000)
+    await t.db.client.scanCheckpoint.updateMany({ data: { updatedAt: new Date(Date.now() + 300000) } })
     assert.deepEqual(await t.publication.createChallenge(t.orderId, b.id, t.f.seller, 'b'), c)
     await assert.rejects(
       t.publication.publishSupplement(t.orderId, b.id, c.id, sig, t.f.seller),

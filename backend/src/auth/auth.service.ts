@@ -67,7 +67,7 @@ export class AuthService {
   async rateLimitWalletRead(
     accountId: string,
     ip: string,
-    scope: 'delivery' | 'private-file' | 'evidence'
+    scope: 'delivery' | 'private-file' | 'evidence' | 'terms'
   ) {
     await this.consume(`wallet-read-ip:${scope}:${ip}`, walletReadIpLimit)
     await this.consume(`wallet-read-account:${scope}:${accountId}`, walletReadAccountLimit)
@@ -242,6 +242,49 @@ export class AuthService {
     return { auth, operationId }
   }
 
+  // Narrow completion path for a committed bind/unbind operation that revoked
+  // its own wallet_siwe session before ledger.commit(operationId) acknowledged.
+  // Never mints a session and AuthGuard never calls this path.
+  async walletOperationCompletionSession(cookie: string | undefined, operationId: string) {
+    if (!this.walletLedger) throw new DomainError('WALLET_UNAVAILABLE')
+    await this.assertRecovery()
+    const token = this.token(cookie)
+    if (!token) throw new DomainError('UNAUTHENTICATED')
+    const tokenHash = digest(token)
+    const session = await this.client.session.findUnique({
+      where: { tokenHash },
+      include: { account: true }
+    })
+    if (
+      !session ||
+      !session.revokedAt ||
+      session.revokedByWalletOperationId !== operationId ||
+      session.expiresAt <= new Date() ||
+      session.account.status !== 'active' ||
+      session.account.role !== 'participant' ||
+      session.authMethod !== 'wallet_siwe'
+    )
+      throw new DomainError('UNAUTHENTICATED')
+    if (
+      !session.walletChainId ||
+      !session.walletAddress ||
+      session.walletBindingVersion === null ||
+      (this.config.web3 && session.walletChainId !== this.config.web3.chainId)
+    )
+      throw new DomainError('UNAUTHENTICATED')
+    const epoch = await this.walletLedger.recoveryEpoch()
+    if (session.recoveryEpoch !== epoch) throw new DomainError('UNAUTHENTICATED')
+    const auth: Authenticated = {
+      token,
+      tokenHash,
+      account: session.account,
+      createdAt: session.createdAt,
+      authMethod: 'wallet_siwe',
+      authenticatedAt: session.authenticatedAt
+    }
+    return { auth, operationId }
+  }
+
   async issueSession(
     tx: Transaction,
     account: Account,
@@ -345,9 +388,14 @@ export class AuthService {
   }
 
   async logout(auth: Authenticated) {
+    const now = new Date()
     await this.client.session.updateMany({
       where: { tokenHash: auth.tokenHash, revokedAt: null },
-      data: { revokedAt: new Date() }
+      data: { revokedAt: now, revokedByWalletOperationId: null }
+    })
+    await this.client.session.updateMany({
+      where: { tokenHash: auth.tokenHash, revokedByWalletOperationId: { not: null } },
+      data: { revokedByWalletOperationId: null }
     })
   }
 }

@@ -11,8 +11,10 @@ import { DomainError } from '../common/domain-error.js'
 import type { Web3Config } from '../web3/web3-types.js'
 import type { PrivateObjectStore } from './object-store.js'
 import {
+  assertFreshDeliveryProjection,
   checkedVersion,
   commitment,
+  defaultCheckpointFreshnessMs,
   deliveryContext,
   digest,
   exactFirst,
@@ -28,7 +30,8 @@ export class DownloadService {
     readonly origin: string,
     private readonly secret: Buffer,
     readonly now: () => Date = () => new Date(),
-    readonly privateLedger?: PrivateLifecycleLedger
+    readonly privateLedger?: PrivateLifecycleLedger,
+    readonly checkpointFreshnessMs: number = defaultCheckpointFreshnessMs
   ) {
     if (secret.length < 32 || new URL(origin).origin !== origin)
       throw new Error('Invalid private download configuration')
@@ -169,6 +172,12 @@ export class DownloadService {
           protectedMapping = true
         }
       }
+      const terminal = this.privateLedger
+        ? await this.privateLedger.find('terminal', chainScope(this.config) + ':' + orderId)
+        : null
+      const stale =
+        c.state.state !== 'Released' &&
+        this.now().getTime() - c.cursor.updatedAt.getTime() > this.checkpointFreshnessMs
       return {
         orderId,
         chainId: this.config.chainId,
@@ -178,7 +187,12 @@ export class DownloadService {
         firstVersionId,
         publishedVersionIds: [...new Set(publishedVersionIds)],
         protectedMapping,
-        downloadsAvailable: !!firstVersionId && !protectedMapping && c.state.state !== 'Refunded',
+        downloadsAvailable:
+          !!firstVersionId &&
+          !protectedMapping &&
+          c.state.state !== 'Refunded' &&
+          terminal?.payload.state !== 'Refunded' &&
+          !stale,
         deliveryDeadline: Number(c.state.fundedAt) + 259200,
         acceptanceDeadline:
           c.state.deliveredAt === '0' ? null : Number(c.state.deliveredAt) + 604800,
@@ -204,6 +218,13 @@ export class DownloadService {
       await requireFileActor(tx, accountId)
       if (c.order.buyerId !== accountId) throw new DomainError('FORBIDDEN')
       const first = await exactFirst(tx, c)
+      await assertFreshDeliveryProjection(
+        c,
+        this.config,
+        this.now(),
+        this.privateLedger,
+        this.checkpointFreshnessMs
+      )
       let mapping = first.mapping
       if (first.version.id !== versionId) {
         const maps = await tx.deliveryMapping.findMany({ where: { orderId, versionId } })

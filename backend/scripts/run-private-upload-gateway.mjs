@@ -44,11 +44,14 @@ try {
   await db.onModuleInit()
   await assertStoredRecoveryProfile(db.client, config)
   if (config.web3.publication) await readPublicationOpening(config.web3.publication)
-  if (businessUrl.pathname.startsWith('/bazaar_web3_restore_')) {
-    const gate = await db.client.privateRecoveryState.findUnique({ where: { singleton: true } })
-    if (!gate || gate.status !== 'active' || gate.checks?.database !== businessUrl.pathname)
-      throw new Error('Recovery database remains isolated')
-  }
+  const isRestoreDatabase = businessUrl.pathname.startsWith('/bazaar_web3_restore_')
+  const gate = await db.client.privateRecoveryState.findUnique({ where: { singleton: true } })
+  const gateDb = gate?.checks?.database
+  if (
+    (isRestoreDatabase && (!gate || gate.status !== 'active' || gateDb !== businessUrl.pathname)) ||
+    (gate && (gate.status !== 'active' || (typeof gateDb === 'string' && gateDb !== businessUrl.pathname)))
+  )
+    throw new Error('Recovery database remains isolated')
   await ledgerDb.onModuleInit()
   await assertPrivateLedgerGrants(ledgerDb.client, Boolean(lifecycle.publication))
   const ledger = new PrivateLifecycleLedger(
@@ -62,7 +65,14 @@ try {
   await ledger.verify()
   const store = new GaragePrivateObjectStore(files.store)
   server = createPrivateUploadGateway(
-    new PrivateFileService(db.client, store, files.budget, files.uploadKey),
+    new PrivateFileService(
+      db.client,
+      store,
+      files.budget,
+      files.uploadKey,
+      undefined,
+      config.web3.publication
+    ),
     config.appOrigin,
     new DownloadService(
       db.client,
