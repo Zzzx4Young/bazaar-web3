@@ -26,6 +26,35 @@ test('S-01: disabled app rejects stale private upload config and injected store 
     assert.equal(login.statusCode, 200)
     const headers = { origin: config.appOrigin, cookie: login.headers['set-cookie'].split(';')[0], 'x-csrf-token': login.json().csrfToken, 'idempotency-key': randomUUID() }
     assert.equal((await app.inject({ method: 'GET', url: '/api/web3/config' })).json().enabled, false)
+    const snapshotCounts = async () => ({
+      orders: await db.client.order.count(),
+      paymentIntents: await db.client.paymentIntent.count(),
+      testnetStocks: await db.client.testnetStock.count(),
+      listingTestnetPrices: await db.client.listingTestnetPrice.count(),
+      privateUploads: await db.client.privateUpload.count(),
+      privateFileGlobal: await db.client.privateFileGlobal.count(),
+      scanCheckpoints: await db.client.scanCheckpoint.count(),
+      escrowProjections: await db.client.escrowProjection.count(),
+      evidenceRecords: await db.client.evidenceRecord.count()
+    })
+    const snapshotRecords = async () => ({
+      order: await db.client.order.findUniqueOrThrow({
+        where: { id: orderId },
+        select: { status: true, version: true, settlementMode: true, completedAt: true, updatedAt: true }
+      }),
+      listing: await db.client.listing.findUniqueOrThrow({
+        where: { id: f.listing.id },
+        select: {
+          version: true,
+          priceAmount: true,
+          currency: true,
+          publicationStatus: true,
+          updatedAt: true
+        }
+      })
+    })
+    const before = await snapshotCounts()
+    const beforeRecords = await snapshotRecords()
     for (const [path, payload] of [
       ['upload-intents', { orderId, purpose: 'delivery', filename: 'example.zip', contentType: 'application/zip', byteSize: 100 }],
       [`${randomUUID()}/complete`, {}], [`${randomUUID()}/status`, {}]
@@ -34,6 +63,16 @@ test('S-01: disabled app rejects stale private upload config and injected store 
       assert.equal(response.statusCode, 503, JSON.stringify({ path, status: response.statusCode, code: response.json().code }))
       assert.equal(response.json().code, 'FILE_UNAVAILABLE')
     }
+    for (const [path, payload] of [
+      ['web3/orders', { listingId: f.listing.id, version: 1 }],
+      [`web3/listings/${f.listing.id}/price`, { version: 1, amount: '1' }]
+    ]) {
+      const response = await app.inject({ method: 'POST', url: '/api/' + path, headers, payload })
+      assert.equal(response.statusCode, 503, JSON.stringify({ path, status: response.statusCode, code: response.json().code }))
+      assert.equal(response.json().code, 'WALLET_UNAVAILABLE')
+    }
+    assert.deepEqual(await snapshotCounts(), before)
+    assert.deepEqual(await snapshotRecords(), beforeRecords)
     assert.equal(await db.client.privateUpload.count(), 0)
     assert.equal(await db.client.privateFileGlobal.count(), 0)
     assert.equal(storeCalls, 0)

@@ -27,10 +27,18 @@ export function createStreamRedactor(replacements, write) {
     push(chunk) {
       const piece = Buffer.isBuffer(chunk) ? decoder.write(chunk) : String(chunk)
       const redacted = redact(pending + piece)
-      if (overlap > 0 && redacted.length > overlap) {
-        const safeLength = redacted.length - overlap
-        write(redacted.slice(0, safeLength))
-        pending = redacted.slice(safeLength)
+      if (redacted.length > overlap) {
+        let safeLength = redacted.length - overlap
+        const lastCodeUnit = safeLength > 0 ? redacted.charCodeAt(safeLength - 1) : 0
+        if (lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff) {
+          safeLength -= 1
+        }
+        if (safeLength > 0) {
+          write(redacted.slice(0, safeLength))
+          pending = redacted.slice(safeLength)
+        } else {
+          pending = redacted
+        }
       } else {
         pending = redacted
       }

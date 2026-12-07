@@ -26,7 +26,9 @@
     "test:media:restore": "npm run build && node scripts/check-media-backup-restore.mjs",
     "test": "npm run build && node --test tests/*.test.mjs",
     "test:ops": "node --test tests/ops/*.test.mjs",
-    "test:db": "npm run build && node --test --test-concurrency=1 tests/*.integration.mjs",
+    "test:db": "npm run build && node scripts/run-db-tests.mjs",
+    "test:db:shared": "npm run build && node scripts/with-test-db.mjs node scripts/run-db-tests.mjs shared-db",
+    "test:db:web3": "npm run build && node scripts/with-web3-test-db.mjs node scripts/run-db-tests.mjs web3-db",
     "test:migration:product-commitment": "npm run build && node scripts/check-product-commitment-migration.mjs",
     "test:capacity": "npm run build && node scripts/with-test-db.mjs node scripts/check-capacity.mjs",
     "test:capacity:failover": "npm run build && CAPACITY_FAULT=1 node scripts/with-test-db.mjs node scripts/check-capacity.mjs",
@@ -44,7 +46,8 @@
     "test:e2e:web3:full": "npm run build && node scripts/with-web3-test-db.mjs node scripts/with-private-file-test.mjs node ../frontend/scripts/check-web3-full-browser.mjs",
     "test:e2e:web3:profile": "npm run build && node scripts/with-web3-test-db.mjs node scripts/with-private-file-test.mjs node --test tests/web3-browser.profile.mjs",
     "test:recovery:publication": "npm run build && node scripts/with-web3-test-db.mjs node --test --test-concurrency=1 tests/publication-outbox.integration.mjs tests/publication-pipeline.integration.mjs tests/checkpoint-publication.test.mjs tests/publication-worker.test.mjs tests/recovery-authorization-publication.test.mjs tests/recovery-consumption-checkpoint.test.mjs",
-    "test:recovery:services": "npm run build && node scripts/with-web3-test-db.mjs node --test --test-concurrency=1 tests/publication-enrollment.integration.mjs tests/publication-daemon.integration.mjs tests/publication-api.integration.mjs tests/publication-service-entrypoints.integration.mjs"
+    "test:recovery:services": "npm run build && node scripts/with-web3-test-db.mjs node --test --test-concurrency=1 tests/publication-enrollment.integration.mjs tests/publication-daemon.integration.mjs tests/publication-api.integration.mjs tests/publication-service-entrypoints.integration.mjs",
+    "test:recovery:four-order": "npm run build && PRIVATE_GARAGE_RESTORE_BUCKET=bazaar-private-restore node scripts/with-web3-test-db.mjs node scripts/with-private-file-test.mjs node --test tests/four-order-combined-recovery.acceptance.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1152.0",

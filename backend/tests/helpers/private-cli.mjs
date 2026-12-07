@@ -14,7 +14,7 @@ import { withTestCleanup, createOwnedDatabase } from './owned-database.mjs'
 import { isolatedLedger } from './wallet-ledger.mjs'
 import { isolatedPrivateLedger } from './private-ledger.mjs'
 import { PrivateBackupService } from '../../dist/delivery-files/private-backup.js'
-import { LocalPrivateObjectStore } from '../../dist/delivery-files/object-store.js'
+import { LocalPrivateObjectStore, GaragePrivateObjectStore } from '../../dist/delivery-files/object-store.js'
 import { LedgerWitness } from '../../dist/auth/ledger-witness.js'
 import { publishWitnessCheckpoint } from '../../dist/auth/checkpoint-publisher.js'
 import { enrollPublication } from '../../dist/auth/publication-enrollment.js'
@@ -39,8 +39,12 @@ export async function privateCliFixture(t, options = {}) {
         SELECT backend_type AS "backendType" FROM pg_stat_activity WHERE datname=${database}`
       if (sessions.length) console.log(JSON.stringify({ event: 'owned_cli_cleanup_wait',
         database, attempt, sessions }))
-      if (sessions.some((s) => s.backendType !== 'autovacuum worker'))
-        throw new Error('Owned CLI database still has fixture or foreign sessions')
+      if (sessions.some((s) => s.backendType !== 'autovacuum worker')) {
+        if (attempt >= 8)
+          throw new Error('Owned CLI database still has fixture or foreign sessions')
+        await new Promise((resolve) => setTimeout(resolve, 250))
+        continue
+      }
       if (!sessions.length) {
         try { return await capability.drop() } catch (error) {
           // A background vacuum may start during CHECKPOINT. Retry only this
@@ -103,24 +107,48 @@ export async function privateCliFixture(t, options = {}) {
   await new Promise((resolve) => portServer.close(resolve))
   let objectReads = 0
   const bytes = Buffer.from('isolated CLI private object')
-  const objectServer = createServer((req, res) => {
-    objectReads++
-    res.writeHead(200, { 'Content-Length': bytes.length, 'Content-Type': 'application/octet-stream' })
-    res.end(bytes)
-  })
-  objectServer.listen(0, '127.0.0.1')
-  await once(objectServer, 'listening')
-  cleanup.push(() => new Promise((resolve) => objectServer.close(resolve)))
-  const fileInput = {
-    uploadOrigin: origin,
-    endpoint: 'http://127.0.0.1:' + objectServer.address().port,
-    bucket: 'cli-original',
-    accessKeyIdFile: await put('s3-access', 'isolated-test'),
-    secretAccessKeyFile: await put('s3-secret', randomBytes(16).toString('hex')),
-    uploadKeyFile: await put('upload-key', key.toString('hex')),
-    scratchRoot: root,
-    budget: { globalBytes: 8000000000, globalUploads: 8, checkConcurrency: 1, checkQueue: 4 },
-    checker: { image: 'sha256:' + 'a'.repeat(64), memoryBytes: 4000000000, cpus: 1, pids: 32, tmpBytes: 2200000000, wallSeconds: 120 }
+  let fileInput
+  let sourceStore
+  let restoreBucket = 'cli-restored'
+  if (options.garage) {
+    restoreBucket = options.garage.restoreBucket
+    sourceStore = new GaragePrivateObjectStore({
+      endpoint: options.garage.endpoint,
+      bucket: options.garage.bucket,
+      accessKeyId: options.garage.accessKeyId,
+      secretAccessKey: options.garage.secretAccessKey
+    })
+    fileInput = {
+      uploadOrigin: origin,
+      endpoint: options.garage.endpoint,
+      bucket: options.garage.bucket,
+      accessKeyIdFile: await put('s3-access', options.garage.accessKeyId),
+      secretAccessKeyFile: await put('s3-secret', options.garage.secretAccessKey),
+      uploadKeyFile: await put('upload-key', key.toString('hex')),
+      scratchRoot: root,
+      budget: { globalBytes: 8000000000, globalUploads: 8, checkConcurrency: 1, checkQueue: 4 },
+      checker: { image: 'sha256:' + 'a'.repeat(64), memoryBytes: 4000000000, cpus: 1, pids: 32, tmpBytes: 2200000000, wallSeconds: 120 }
+    }
+  } else {
+    const objectServer = createServer((req, res) => {
+      objectReads++
+      res.writeHead(200, { 'Content-Length': bytes.length, 'Content-Type': 'application/octet-stream' })
+      res.end(bytes)
+    })
+    objectServer.listen(0, '127.0.0.1')
+    await once(objectServer, 'listening')
+    cleanup.push(() => new Promise((resolve) => objectServer.close(resolve)))
+    fileInput = {
+      uploadOrigin: origin,
+      endpoint: 'http://127.0.0.1:' + objectServer.address().port,
+      bucket: 'cli-original',
+      accessKeyIdFile: await put('s3-access', 'isolated-test'),
+      secretAccessKeyFile: await put('s3-secret', randomBytes(16).toString('hex')),
+      uploadKeyFile: await put('upload-key', key.toString('hex')),
+      scratchRoot: root,
+      budget: { globalBytes: 8000000000, globalUploads: 8, checkConcurrency: 1, checkQueue: 4 },
+      checker: { image: 'sha256:' + 'a'.repeat(64), memoryBytes: 4000000000, cpus: 1, pids: 32, tmpBytes: 2200000000, wallSeconds: 120 }
+    }
   }
   const lifecycleInput = { urlFile: await put('private-url', privateUrl.toString()), ledgerId: p.id, witnessDirectory: p.root }
   const env = {
@@ -171,7 +199,14 @@ export async function privateCliFixture(t, options = {}) {
   await mkdir(backupRoot, { mode: 0o700 })
   await mkdir(objects, { mode: 0o700 })
   const backupKey = randomBytes(32)
-  const backup = new PrivateBackupService(db.client, db.url, new LocalPrivateObjectStore(objects), p.ledger, backupKey, backupRoot)
+  const backup = new PrivateBackupService(
+    db.client,
+    db.url,
+    sourceStore ?? new LocalPrivateObjectStore(objects),
+    p.ledger,
+    backupKey,
+    backupRoot
+  )
   const createRestoreTarget = async (override = {}) => {
     const targetName = 'bazaar_web3_restore_' + randomUUID().replaceAll('-', '')
     const targetOwned = await createOwnedDatabase(admin, targetName)
@@ -190,7 +225,7 @@ export async function privateCliFixture(t, options = {}) {
       PRIVATE_BACKUP_DIRECTORY: backupRoot,
       PRIVATE_BACKUP_KEY_FILE: await put('backup-key', backupKey.toString('hex')),
       PRIVATE_RESTORE_DATABASE_URL_FILE: await put('restore-url', url.toString()),
-      PRIVATE_RESTORE_FILE_CONFIG_FILE: await put('restore-files.json', { ...fileInput, bucket: 'cli-restored' }),
+      PRIVATE_RESTORE_FILE_CONFIG_FILE: await put('restore-files.json', { ...fileInput, bucket: restoreBucket }),
       WEB3_SECURITY_LEDGER_OWNER_URL_FILE: env.WEB3_SECURITY_LEDGER_URL_FILE,
       ...override
     }
@@ -258,5 +293,5 @@ export async function privateCliFixture(t, options = {}) {
       })
     }
   }
-  return { registerCleanup: (close) => cleanup.push(close), root, db, wallet, seed, p, admin, env, key, origin, bytes, objectReads: () => objectReads, put, start, gateway, backup, restore, createRestoreTarget, checkpoints, lifecycleInput, fileInput, LedgerWitness, readFile }
+  return { registerCleanup: (close) => cleanup.push(close), root, db, wallet, seed, p, admin, env, key, origin, bytes, objectReads: () => objectReads, sourceStore, put, start, gateway, backup, restore, createRestoreTarget, checkpoints, lifecycleInput, fileInput, LedgerWitness, readFile }
 }
