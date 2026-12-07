@@ -39,8 +39,12 @@ export async function privateCliFixture(t, options = {}) {
         SELECT backend_type AS "backendType" FROM pg_stat_activity WHERE datname=${database}`
       if (sessions.length) console.log(JSON.stringify({ event: 'owned_cli_cleanup_wait',
         database, attempt, sessions }))
-      if (sessions.some((s) => s.backendType !== 'autovacuum worker'))
-        throw new Error('Owned CLI database still has fixture or foreign sessions')
+      if (sessions.some((s) => s.backendType !== 'autovacuum worker')) {
+        if (attempt >= 8)
+          throw new Error('Owned CLI database still has fixture or foreign sessions')
+        await new Promise((resolve) => setTimeout(resolve, 250))
+        continue
+      }
       if (!sessions.length) {
         try { return await capability.drop() } catch (error) {
           // A background vacuum may start during CHECKPOINT. Retry only this
