@@ -23,6 +23,7 @@ export function IdentitySettings() {
   const formId = useId()
   const [identities, setIdentities] = useState<IdentityStatus | null>(null)
   const [methods, setMethods] = useState<Methods | null>(null)
+  const [loading, setLoading] = useState(true)
   const [password, setPassword] = useState('')
   const [emailPassword, setEmailPassword] = useState('')
   const [email, setEmail] = useState('')
@@ -34,12 +35,14 @@ export function IdentitySettings() {
   useEffect(() => {
     if (!account || account.role !== 'participant') return
     let active = true
+    setLoading(true)
     Promise.all([
       backendRequest<IdentityStatus>('/auth/identities'),
       backendRequest<Methods>('/auth/methods')
     ]).then(([status, available]) => {
       if (active) { setIdentities(status); setMethods(available) }
     }).catch(cause => { if (active) setError(apiErrorCopy(cause, locale)) })
+      .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [account, locale])
 
@@ -48,6 +51,11 @@ export function IdentitySettings() {
     <Card>
       <CardContent className="space-y-3 p-6">
         <h2 className="text-lg font-semibold">{t('title')}</h2>
+        {loading ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            {locale === 'en' ? 'Loading sign-in options…' : '正在加载登录方式…'}
+          </p>
+        ) : <>
         {identities?.google ? <p>{t('googleLinked')}</p> : methods?.google ? (
           <div className="space-y-3">
             {identities?.hasPassword && <div className="space-y-2">
@@ -140,6 +148,7 @@ export function IdentitySettings() {
               <Button type="submit" disabled={pending}>{t('verifyEmailCode')}</Button>
             </form>}
           </div> : <p className="text-sm text-muted-foreground">{t('emailUnavailable')}</p>}
+        </>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </CardContent>
     </Card>

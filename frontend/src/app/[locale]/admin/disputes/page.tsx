@@ -22,8 +22,10 @@ interface DisputeSummary {
 export default function AdminDisputesPage() {
   const { locale } = useParams<{ locale: string }>()
   const t = useTranslations('adminDisputes')
+  const authStatus = useAuthStore((state) => state.status)
   const role = useAuthStore((state) => state.view?.account.role)
   const accountId = useAuthStore((state) => state.view?.account.id)
+  const isAdmin = authStatus === 'authenticated' && role === 'admin'
   const [page, setPage] = useStoredPage(`bazaar:disputes:${accountId ?? 'guest'}`)
   const disputes = useApiResource<{
     items: DisputeSummary[]
@@ -31,8 +33,9 @@ export default function AdminDisputesPage() {
     limit: number
     total: number
     hasMore: boolean
-  }>(`/admin/disputes?page=${page}&limit=${paginationPolicy.defaultLimit}`, {}, true)
-  if (role !== 'admin') return <p role="alert">{t('restricted')}</p>
+  }>(`/admin/disputes?page=${page}&limit=${paginationPolicy.defaultLimit}`, {}, true, isAdmin)
+  if (authStatus === 'loading') return <p role="status">{t('loading')}</p>
+  if (!isAdmin) return <p role="alert">{t('restricted')}</p>
   if (disputes.loading) return <p role="status">{t('loading')}</p>
   if (disputes.error) return <p role="alert">{t('loadError', { error: disputes.error })}</p>
   return (

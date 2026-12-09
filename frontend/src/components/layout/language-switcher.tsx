@@ -15,13 +15,18 @@ export function LanguageSwitcher() {
   const pathname = usePathname()
 
   const next = locale === 'zh-CN' ? 'en' : 'zh-CN'
+  const label = locale === 'zh-CN' ? '切换语言' : 'Switch language'
 
   return (
     <button
       type="button"
-      onClick={() => router.replace(pathname, { locale: next })}
+      onClick={() => {
+        const search = typeof window !== 'undefined' ? window.location.search : ''
+        const target = search ? `${pathname}${search}` : pathname
+        router.replace(target, { locale: next })
+      }}
       className="inline-flex items-center gap-1.5 rounded-md border bg-card px-2.5 py-1 text-xs font-medium text-muted-foreground transition hover:border-primary hover:text-foreground"
-      aria-label="Switch language"
+      aria-label={label}
     >
       <Languages className="h-3.5 w-3.5" />
       {LABELS[locale] ?? locale}

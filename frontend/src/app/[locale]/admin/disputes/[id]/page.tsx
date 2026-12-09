@@ -32,17 +32,21 @@ export default function AdminDisputeDetailPage() {
   const { id } = useParams<{ id: string }>()
   const t = useTranslations('adminDisputes')
   const locale = useLocale()
+  const authStatus = useAuthStore((state) => state.status)
   const role = useAuthStore((state) => state.view?.account.role)
+  const isAdmin = authStatus === 'authenticated' && role === 'admin'
   const dispute = useApiResource<DisputeDetail>(
     `/admin/disputes/${encodeURIComponent(id)}`,
     {},
-    true
+    true,
+    isAdmin
   )
   const command = useOrderCommand()
   const [returnOutcome, setReturnOutcome] = useState<'not_sent' | 'returned' | 'not_required'>(
     'returned'
   )
-  if (role !== 'admin') return <p role="alert">{t('restricted')}</p>
+  if (authStatus === 'loading') return <p role="status">{t('loading')}</p>
+  if (!isAdmin) return <p role="alert">{t('restricted')}</p>
   if (dispute.loading) return <p role="status">{t('loading')}</p>
   if (dispute.error || !dispute.data)
     return (
@@ -118,7 +122,16 @@ export default function AdminDisputeDetailPage() {
       {!(item.status === 'issue' && item.refundRequested) && (
         <p className="text-sm text-muted-foreground">{t('noAction')}</p>
       )}
-      {command.error && <p role="alert">{t('actionError', { error: command.error })}</p>}
+      {command.error && (
+        <p role="alert" className="text-destructive">
+          {t('actionError', { error: command.error })}
+          {command.errorRequestId && (
+            <span className="ml-2">
+              {locale === 'en' ? `Request ID: ${command.errorRequestId}` : `请求编号：${command.errorRequestId}`}
+            </span>
+          )}
+        </p>
+      )}
       {command.uncertain && (
         <Button
           variant="outline"
