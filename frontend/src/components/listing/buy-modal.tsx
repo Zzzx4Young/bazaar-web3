@@ -101,12 +101,18 @@ export function BuyModal({
   const latest = read?.listing
   const unavailable = !!latest && !listingCanBePurchased(latest)
   const changed = !!latest && !unavailable && listingChanged(item, latest)
+  const shippingComplete =
+    item.category !== 'physical' ||
+    (shipping.recipient.trim().length > 0 &&
+      shipping.contact.trim().length > 0 &&
+      shipping.address.trim().length > 0)
   const canConfirm =
     auth.status === 'authenticated' &&
     !!item.backendVersion &&
     !!latest &&
     !unavailable &&
     !changed &&
+    shippingComplete &&
     !checking &&
     !command.busy &&
     !command.uncertain
@@ -219,6 +225,13 @@ export function BuyModal({
           {command.error && (
             <p role="alert" className="text-sm text-destructive">
               {t('orderError', { error: command.error })}
+              {command.errorRequestId && (
+                <span className="ml-2">
+                  {locale === 'en'
+                    ? `Request ID: ${command.errorRequestId}`
+                    : `请求编号：${command.errorRequestId}`}
+                </span>
+              )}
             </p>
           )}
           {command.uncertain && (

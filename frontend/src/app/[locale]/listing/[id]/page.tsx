@@ -24,6 +24,7 @@ import { useCartStore } from '@/stores/use-cart-store'
 import { toast } from 'sonner'
 import { Textarea } from '@/components/ui/textarea'
 import { authenticatedPost } from '@/lib/authenticated-api'
+import { apiErrorCopy } from '@/lib/api-error-copy'
 
 interface Props {
   params: { id: string }
@@ -59,9 +60,12 @@ export default function ListingDetailPage({ params }: Props) {
   if (!item) {
     if (backend.error)
       return (
-        <p role="alert" className="text-destructive">
-          {tPage('loadError', { error: backend.error })}
-        </p>
+        <div role="alert" className="space-y-3 text-destructive">
+          <p>{tPage('loadError', { error: backend.error })}</p>
+          <Button type="button" variant="outline" onClick={backend.reload}>
+            {tExplore('retry')}
+          </Button>
+        </div>
       )
     notFound()
   }
@@ -69,6 +73,20 @@ export default function ListingDetailPage({ params }: Props) {
   const favorited = isFavorite(item.id)
   const currentCart = cartOwnerId === account?.id ? cartItems : []
   const alreadyInCart = currentCart.some((line) => line.listingId === item.id)
+  const isSeller = !!account && account.id === item.sellerId
+  const isNonParticipant = !!account && account.role !== 'participant'
+  const buyDisabledReason =
+    item.status !== 'active'
+      ? null
+      : isSeller
+        ? locale === 'en'
+          ? 'You cannot purchase your own listing.'
+          : '不能购买自己发布的商品。'
+        : isNonParticipant
+          ? locale === 'en'
+            ? 'Only participant accounts can place orders or use the cart.'
+            : '仅普通参与者账号可下单或加入购物车。'
+          : null
 
   return (
     <div className="space-y-8">
@@ -77,27 +95,6 @@ export default function ListingDetailPage({ params }: Props) {
           {error}
         </p>
       )}
-      {account && account.id !== item.sellerId && <div className="space-y-2 rounded-lg border p-4">
-        <h2 className="font-medium">{tCommitment('reportLabel')}</h2>
-        <select className="rounded-md border bg-background px-3 py-2 text-sm" value={reportKind}
-          onChange={(event) => setReportKind(event.target.value as 'source' | 'listing_rule')}>
-          <option value="source">{tCommitment('reportSource')}</option>
-          <option value="listing_rule">{tCommitment('reportRule')}</option>
-        </select>
-        <Textarea aria-label={tCommitment('reportReason')} value={reportReason}
-          onChange={(event) => setReportReason(event.target.value)} />
-        <Button type="button" variant="outline" disabled={reporting || !reportReason.trim()}
-          onClick={async () => {
-            setReporting(true)
-            try {
-              await authenticatedPost(`/listings/${item.id}/report`,
-                { kind: reportKind, reason: reportReason })
-              toast.success(tCommitment('reportSent'))
-              router.push('/explore')
-            } catch { toast.error(tCommitment('reportError')) }
-            finally { setReporting(false) }
-          }}>{tCommitment('reportSubmit')}</Button>
-      </div>}
       {/* 面包屑 */}
       <nav className="border-b border-border pb-5 text-sm text-muted-foreground">
         <Link href="/" className="hover:underline">
@@ -162,7 +159,7 @@ export default function ListingDetailPage({ params }: Props) {
                   <Button
                     className="w-full"
                     size="lg"
-                    disabled={item.status !== 'active'}
+                    disabled={item.status !== 'active' || isSeller || isNonParticipant}
                     onClick={() => setBuyOpen(true)}
                   >
                     {tPage('buyNow')}
@@ -190,6 +187,16 @@ export default function ListingDetailPage({ params }: Props) {
                     {alreadyInCart ? tCart('inCart') : tCart('addToCart')}
                   </Button>
                 </div>
+                {buyDisabledReason && (
+                  <p className="text-xs text-muted-foreground">{buyDisabledReason}</p>
+                )}
+                {!account && item.status === 'active' && (
+                  <p className="text-xs text-muted-foreground">
+                    {locale === 'en'
+                      ? 'Sign in with a participant account to add items to your cart or purchase.'
+                      : '登录后可加入购物车或提交购买订单。'}
+                  </p>
+                )}
                 <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                   <Button variant="outline" className="w-full" size="lg" disabled>
                     <MessageCircle className="mr-1 h-4 w-4" />
@@ -229,6 +236,48 @@ export default function ListingDetailPage({ params }: Props) {
           </CardContent>
         </Card>
       </section>
+
+      {account && account.id !== item.sellerId && (
+        <section className="space-y-2 rounded-lg border p-4">
+          <h2 className="font-medium">{tCommitment('reportLabel')}</h2>
+          <select
+            className="rounded-md border bg-background px-3 py-2 text-sm"
+            value={reportKind}
+            onChange={(event) => setReportKind(event.target.value as 'source' | 'listing_rule')}
+          >
+            <option value="source">{tCommitment('reportSource')}</option>
+            <option value="listing_rule">{tCommitment('reportRule')}</option>
+          </select>
+          <Textarea
+            aria-label={tCommitment('reportReason')}
+            placeholder={tCommitment('reportReason')}
+            value={reportReason}
+            onChange={(event) => setReportReason(event.target.value)}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            disabled={reporting || !reportReason.trim()}
+            onClick={async () => {
+              setReporting(true)
+              try {
+                await authenticatedPost(`/listings/${item.id}/report`, {
+                  kind: reportKind,
+                  reason: reportReason
+                })
+                toast.success(tCommitment('reportSent'))
+                router.push('/explore')
+              } catch (cause) {
+                toast.error(apiErrorCopy(cause, locale))
+              } finally {
+                setReporting(false)
+              }
+            }}
+          >
+            {tCommitment('reportSubmit')}
+          </Button>
+        </section>
+      )}
 
       <BuyModal item={item} open={buyOpen} onOpenChange={setBuyOpen} />
     </div>

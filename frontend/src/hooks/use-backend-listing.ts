@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useLocale } from 'next-intl'
 import type { Item } from '@/types'
 import { fetchListingDetail, toItem } from '@/lib/backend-api'
@@ -11,15 +11,20 @@ export function useBackendListing(id: string) {
   const [item, setItem] = useState<Item | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [revision, setRevision] = useState(0)
   useEffect(() => {
     let cancelled = false
     setLoading(true)
+    setError(null)
     fetchListingDetail(id)
       .then((value) => {
         if (!cancelled) setItem(toItem(value))
       })
       .catch((error) => {
-        if (!cancelled) setError(apiErrorCopy(error, locale))
+        if (!cancelled) {
+          setItem(null)
+          setError(apiErrorCopy(error, locale))
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -27,6 +32,7 @@ export function useBackendListing(id: string) {
     return () => {
       cancelled = true
     }
-  }, [id, locale])
-  return { item, loading, error }
+  }, [id, locale, revision])
+  const reload = useCallback(() => setRevision((v) => v + 1), [])
+  return { item, loading, error, reload }
 }

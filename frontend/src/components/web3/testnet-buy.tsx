@@ -48,11 +48,12 @@ export function TestnetBuy({ item }: { item: Item }) {
           item.status !== 'active' ||
           item.purchaseEligible === false ||
           !account ||
+          account.role !== 'participant' ||
           account.id === item.sellerId
         }
         onClick={buy}
       >
-        {t('buy')}
+        {busy ? (locale === 'en' ? 'Creating order…' : '正在创建订单…') : t('buy')}
       </Button>
       {error && (
         <>

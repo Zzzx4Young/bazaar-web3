@@ -1,6 +1,7 @@
 'use client'
 
 import { Suspense, useEffect, useMemo, useState } from 'react'
+import { Button } from '@/components/ui/button'
 import { FilterSidebar } from '@/components/explore/filter-sidebar'
 import { SortDropdown } from '@/components/explore/sort-dropdown'
 import { ItemGrid } from '@/components/home/item-grid'
@@ -36,9 +37,18 @@ function ExploreContent() {
   const query = searchParams.toString()
   const linkedQuoteId = searchParams.get('quoteId')
   const [filter, setFilter] = useState<FilterState>(() => parseExploreQuery(searchParams))
+  const [debouncedKeyword, setDebouncedKeyword] = useState(filter.keyword ?? '')
   useEffect(() => {
-    setFilter(parseExploreQuery(new URLSearchParams(query)))
+    const parsed = parseExploreQuery(new URLSearchParams(query))
+    setFilter(parsed)
+    setDebouncedKeyword(parsed.keyword ?? '')
   }, [query])
+  useEffect(() => {
+    const trimmed = filter.keyword?.trim() ?? ''
+    if (trimmed === debouncedKeyword) return
+    const timer = setTimeout(() => setDebouncedKeyword(trimmed), 250)
+    return () => clearTimeout(timer)
+  }, [filter.keyword, debouncedKeyword])
   const updateFilter = (next: FilterState, replace = false) => {
     setFilter(next)
     writeExploreUrl(next, backend.quoteId, replace)
@@ -52,7 +62,7 @@ function ExploreContent() {
     if (filter.category) params.set('category', filter.category)
     if (filter.itemCategory) params.set('type', filter.itemCategory)
     if (filter.currency) params.set('currency', filter.currency)
-    if (filter.keyword?.trim()) params.set('keyword', filter.keyword.trim())
+    if (debouncedKeyword) params.set('keyword', debouncedKeyword)
     if (filter.page > 1 && filter.sortBy.startsWith('price_') && linkedQuoteId)
       params.set('quoteId', linkedQuoteId)
     return params
@@ -60,7 +70,7 @@ function ExploreContent() {
     filter.category,
     filter.currency,
     filter.itemCategory,
-    filter.keyword,
+    debouncedKeyword,
     filter.page,
     filter.pageSize,
     filter.sortBy,
@@ -112,9 +122,12 @@ function ExploreContent() {
 
         <div className="min-w-0 flex-1 space-y-5">
           {backend.error && (
-            <p role="alert" className="text-sm text-destructive">
-              {t('loadError', { error: backend.error })}
-            </p>
+            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
+              <span>{t('loadError', { error: backend.error })}</span>
+              <Button type="button" variant="outline" size="sm" onClick={backend.reload}>
+                {t('retry')}
+              </Button>
+            </div>
           )}
           {backend.loading && <p role="status">{t('loading')}</p>}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
@@ -124,8 +137,8 @@ function ExploreContent() {
             <SortDropdown value={filter.sortBy} onChange={(sortBy: SortBy) => updateFilter({ ...filter, sortBy, page: 1 })} />
           </div>
 
-          {!backend.loading && <ItemGrid items={backend.items} />}
-          {!backend.loading && backend.total > 0 && (
+          {!backend.loading && !backend.error && <ItemGrid items={backend.items} />}
+          {!backend.loading && !backend.error && backend.total > 0 && (
             <RecordPagination
               page={filter.page}
               limit={filter.pageSize}
