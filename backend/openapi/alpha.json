@@ -13680,7 +13680,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/WalletConsumeInput"
+                "$ref": "#/components/schemas/WalletCompleteInput"
               }
             }
           }
@@ -16804,6 +16804,32 @@
           "id",
           "expiresAt",
           "typedData"
+        ]
+      },
+      "WalletCompleteInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "signature": {
+            "type": "string",
+            "pattern": "^0x[0-9a-fA-F]{130}$",
+            "description": "Required for binding. Unbinding uses the independent account proof and requires no old-wallet signature."
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "bind",
+              "unbind"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "purpose"
         ]
       },
       "WalletConsumeInput": {

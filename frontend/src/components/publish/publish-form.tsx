@@ -55,7 +55,7 @@ export function PublishForm() {
   const [saveError, setSaveError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [photos, setPhotos] = useState<File[]>([])
-  const uploadedMediaRef = useRef<WeakMap<File, string>>(new WeakMap())
+  const uploadedMediaRef = useRef<WeakMap<File, { accountId: string; id: string }>>(new WeakMap())
   const [commitment, setCommitment] = useState<ProductCommitment>(initialPhysicalCommitment)
   const [replacementOfListingId, setReplacementOfListingId] = useState('')
   const [testnetEnabled, setTestnetEnabled] = useState(false)
@@ -164,13 +164,17 @@ export function PublishForm() {
       const mediaIds: string[] = []
       for (const photo of photos) {
         const cached = uploadedMediaRef.current.get(photo)
-        if (cached) {
-          mediaIds.push(cached)
+        if (cached?.accountId === auth.view.account.id) {
+          mediaIds.push(cached.id)
         } else {
           const uploadedId = await uploadListingImage(auth.view.csrfToken, photo)
-          uploadedMediaRef.current.set(photo, uploadedId)
+          uploadedMediaRef.current.set(photo, { accountId: auth.view.account.id, id: uploadedId })
           mediaIds.push(uploadedId)
         }
+      }
+      if (useAuthStore.getState().view?.account.id !== auth.view.account.id) {
+        setSaveError(tUi('signIn'))
+        return
       }
       const listing = await authenticatedPost<BackendListing>('/listings', {
         type: data.category,
@@ -198,6 +202,12 @@ export function PublishForm() {
       )
       router.push(listing.reviewStatus === 'paused' ? '/me' : `/listing/${listing.id}`)
     } catch (error) {
+      if (
+        error instanceof BackendError &&
+        ['INVALID_INPUT', 'FORBIDDEN', 'LISTING_CONFLICT'].includes(error.code)
+      ) {
+        for (const photo of photos) uploadedMediaRef.current.delete(photo)
+      }
       const message =
         error instanceof BackendError
           ? tUi('saveError', { error: apiErrorCopy(error, locale) })
