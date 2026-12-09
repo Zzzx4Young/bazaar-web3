@@ -43,9 +43,20 @@ export function BackendListings() {
   const [contentVersion, setContentVersion] = useState('')
   const [photos, setPhotos] = useState<File[]>([])
   const [commitment, setCommitment] = useState<ProductCommitment>(initialPhysicalCommitment)
-  const [sourceExplanation, setSourceExplanation] = useState('')
-  const [sourceUrl, setSourceUrl] = useState('')
-  const [creationProcess, setCreationProcess] = useState('')
+  const [sourceDrafts, setSourceDrafts] = useState<
+    Record<string, { explanation: string; sourceUrl: string; creationProcess: string }>
+  >({})
+  const getSourceDraft = (id: string) =>
+    sourceDrafts[id] ?? { explanation: '', sourceUrl: '', creationProcess: '' }
+  const setSourceField = (
+    id: string,
+    field: 'explanation' | 'sourceUrl' | 'creationProcess',
+    value: string
+  ) =>
+    setSourceDrafts((prev) => ({
+      ...prev,
+      [id]: { ...(prev[id] ?? { explanation: '', sourceUrl: '', creationProcess: '' }), [field]: value }
+    }))
   const [saving, setSaving] = useState(false)
   const csrfToken = useAuthStore((state) => state.view?.csrfToken)
   const [error, setError] = useState<string>()
@@ -198,30 +209,64 @@ export function BackendListings() {
                     : tCommitment('underReview')}
                 </span>
               </div>
-              {listing.reviewStatus === 'paused' && listing.reviewKind === 'source' &&
-                <div className="mt-3 space-y-2 rounded border p-3">
-                  <p className="text-sm">{tCommitment('sourceResponse')}</p>
-                  <Textarea aria-label={tCommitment('sourceExplanation')}
-                    value={sourceExplanation} onChange={(event) => setSourceExplanation(event.target.value)} />
-                  <Input aria-label={tCommitment('sourceUrl')} type="url" value={sourceUrl}
-                    onChange={(event) => setSourceUrl(event.target.value)} />
-                  <Textarea aria-label={tCommitment('creationProcess')}
-                    value={creationProcess} onChange={(event) => setCreationProcess(event.target.value)} />
-                  <Button type="button" variant="outline" disabled={saving || !sourceExplanation.trim() ||
-                    (!sourceUrl.trim() && !creationProcess.trim())} onClick={async () => {
-                    setSaving(true)
-                    try {
-                      await authenticatedPost(`/listings/${listing.id}/source-response`, {
-                        explanation: sourceExplanation,
-                        ...(sourceUrl ? { sourceUrl } : {}),
-                        ...(creationProcess ? { creationProcess } : {})
-                      })
-                      setSourceExplanation(''); setSourceUrl(''); setCreationProcess('')
-                      toast.success(tCommitment('sourceSubmitted'))
-                    } catch { toast.error(tCommitment('reviewError')) }
-                    finally { setSaving(false) }
-                  }}>{tCommitment('sendSource')}</Button>
-                </div>}
+              {listing.reviewStatus === 'paused' && listing.reviewKind === 'source' && (() => {
+                const draft = getSourceDraft(listing.id)
+                return (
+                  <div className="mt-3 space-y-2 rounded border p-3">
+                    <p className="text-sm">{tCommitment('sourceResponse')}</p>
+                    <Textarea
+                      aria-label={tCommitment('sourceExplanation')}
+                      placeholder={tCommitment('sourceExplanation')}
+                      value={draft.explanation}
+                      onChange={(event) => setSourceField(listing.id, 'explanation', event.target.value)}
+                    />
+                    <Input
+                      aria-label={tCommitment('sourceUrl')}
+                      placeholder={tCommitment('sourceUrl')}
+                      type="url"
+                      value={draft.sourceUrl}
+                      onChange={(event) => setSourceField(listing.id, 'sourceUrl', event.target.value)}
+                    />
+                    <Textarea
+                      aria-label={tCommitment('creationProcess')}
+                      placeholder={tCommitment('creationProcess')}
+                      value={draft.creationProcess}
+                      onChange={(event) => setSourceField(listing.id, 'creationProcess', event.target.value)}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={
+                        saving ||
+                        !draft.explanation.trim() ||
+                        (!draft.sourceUrl.trim() && !draft.creationProcess.trim())
+                      }
+                      onClick={async () => {
+                        setSaving(true)
+                        try {
+                          await authenticatedPost(`/listings/${listing.id}/source-response`, {
+                            explanation: draft.explanation,
+                            ...(draft.sourceUrl ? { sourceUrl: draft.sourceUrl } : {}),
+                            ...(draft.creationProcess ? { creationProcess: draft.creationProcess } : {})
+                          })
+                          setSourceDrafts((prev) => {
+                            const next = { ...prev }
+                            delete next[listing.id]
+                            return next
+                          })
+                          toast.success(tCommitment('sourceSubmitted'))
+                        } catch (cause) {
+                          toast.error(apiErrorCopy(cause, locale))
+                        } finally {
+                          setSaving(false)
+                        }
+                      }}
+                    >
+                      {tCommitment('sendSource')}
+                    </Button>
+                  </div>
+                )
+              })()}
               <div className="mt-3 flex gap-2">
                 {listing.canEdit ? (
                   <Button

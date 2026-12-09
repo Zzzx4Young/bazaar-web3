@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -35,6 +35,7 @@ function AdminListingReviewQueue() {
   const [returnOutcomes, setReturnOutcomes] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const idempotencyKeys = useRef<Map<string, string>>(new Map())
   const run = async (
     path: string,
     body: unknown,
@@ -42,8 +43,15 @@ function AdminListingReviewQueue() {
   ) => {
     setError('')
     setBusy(true)
+    const idempotencyScope = `${path}:${JSON.stringify(body)}`
+    let key: string | undefined
+    if (options.idempotent) {
+      key = idempotencyKeys.current.get(idempotencyScope) ?? crypto.randomUUID()
+      idempotencyKeys.current.set(idempotencyScope, key)
+    }
     try {
-      await authenticatedPost(path, body, options.idempotent ? crypto.randomUUID() : undefined)
+      await authenticatedPost(path, body, key)
+      if (options.idempotent) idempotencyKeys.current.delete(idempotencyScope)
       if (options.clearEntryId) {
         setReasons((prev) => {
           const next = { ...prev }
@@ -67,8 +75,18 @@ function AdminListingReviewQueue() {
   }
   return <section className="space-y-3 rounded-xl border p-5">
     <h2 className="text-lg font-semibold">{t('reviewQueue')}</h2>
-    {resource.error && <p role="alert">{resource.error}</p>}
-    {error && <p role="alert">{error}</p>}
+    {resource.loading && (
+      <p role="status" className="text-sm text-muted-foreground">
+        {locale === 'en' ? 'Loading review queue…' : '正在加载复核队列…'}
+      </p>
+    )}
+    {resource.error && <p role="alert" className="text-sm text-destructive">{resource.error}</p>}
+    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {!resource.loading && !resource.error && resource.data?.length === 0 && (
+      <p className="text-sm text-muted-foreground">
+        {locale === 'en' ? 'No listings pending review.' : '当前没有待复核的商品。'}
+      </p>
+    )}
     {resource.data?.map((entry) => {
       const reason = reasons[entry.id] ?? ''
       return <article key={entry.id} className="space-y-2 border-t pt-3">
@@ -81,7 +99,7 @@ function AdminListingReviewQueue() {
             {event.evidence && <pre className="whitespace-pre-wrap break-all">{event.evidence}</pre>}
           </li>)}
         </ol>
-        <Textarea aria-label={t('reviewReason')} value={reason}
+        <Textarea aria-label={t('reviewReason')} placeholder={t('reviewReason')} value={reason}
           onChange={(event) => setReasons((prev) => ({ ...prev, [entry.id]: event.target.value }))} />
         {entry.reviewStatus === 'clear' && entry.reviewPending && <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" disabled={busy || !reason.trim()}

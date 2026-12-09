@@ -142,7 +142,11 @@ export function IntentPanel({
       {!view && !resource.error && <p>{t('loading')}</p>}
       {view && (
         <>
-          <p>{t('intentDeadline', { value: String(view.permit.payDeadline) })}</p>
+          <p>
+            {t('intentDeadline', {
+              value: `${new Date(Number(view.permit.payDeadline) * 1000).toLocaleString(locale)} (${view.permit.payDeadline})`
+            })}
+          </p>
           <p className="break-all text-xs">
             {t('fixedBuyer')}: {view.permit.buyer}
           </p>
