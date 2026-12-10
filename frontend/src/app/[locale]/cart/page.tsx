@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { Link, useRouter } from '@/i18n/routing'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { useApiResource } from '@/hooks/use-api-resource'
 import { useOrderCommand } from '@/hooks/use-order-command'
 import {
@@ -40,6 +41,7 @@ function lineState(line: CartLine, listing: BackendListing | undefined) {
 
 export default function CartPage() {
   const t = useTranslations('cartPage')
+  const authStatus = useAuthStore((state) => state.status)
   const account = useAuthStore((state) => state.view?.account)
   const cart = useCartStore()
   const [cartReady, setCartReady] = useState(false)
@@ -54,7 +56,9 @@ export default function CartPage() {
       <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
         {t('simulated')}
       </p>
-      {!account || account.role !== 'participant' ? (
+      {authStatus === 'loading' ? (
+        <p role="status">{t('loading')}</p>
+      ) : !account || account.role !== 'participant' ? (
         <p role="alert">{t('signIn')}</p>
       ) : !cartReady ? (
         <p role="status">{t('loading')}</p>
@@ -209,18 +213,29 @@ function CartContents({ items, accountId }: { items: CartLine[]; accountId: stri
             </article>
           ))}
       {hasPhysical && (
-        <div className="space-y-2 rounded-lg border p-4">
+        <div className="space-y-3 rounded-lg border p-4">
           <p className="font-medium">{t('shipping')}</p>
           {(['recipient', 'contact', 'address'] as const).map((field) => (
-            <Input
-              key={field}
-              aria-label={t(field)}
-              value={shipping[field]}
-              disabled={checking}
-              onChange={(event) => setShipping({ ...shipping, [field]: event.target.value })}
-            />
+            <div key={field} className="space-y-1">
+              <Label htmlFor={`cart-shipping-${field}`}>{t(field)}</Label>
+              <Input
+                id={`cart-shipping-${field}`}
+                aria-label={t(field)}
+                placeholder={t(field)}
+                value={shipping[field]}
+                disabled={checking || command.busy}
+                onChange={(event) => setShipping({ ...shipping, [field]: event.target.value })}
+              />
+            </div>
           ))}
         </div>
+      )}
+      {hasPhysical && !Object.values(shipping).every((value) => value.trim()) && (
+        <p className="text-sm text-muted-foreground">
+          {locale === 'en'
+            ? 'Complete recipient, contact, and shipping address before checking out.'
+            : '请先填写完整的收件人、联系方式与收货地址后再结账。'}
+        </p>
       )}
       {items.length < cartMinItems && (
         <p className="text-sm text-muted-foreground">{t('minimum', { min: cartMinItems })}</p>
@@ -230,7 +245,18 @@ function CartContents({ items, accountId }: { items: CartLine[]; accountId: stri
           {checkError}
         </p>
       )}
-      {command.error && <p role="alert">{t('error', { error: command.error })}</p>}
+      {command.error && (
+        <p role="alert" className="text-destructive">
+          {t('error', { error: command.error })}
+          {command.errorRequestId && (
+            <span className="ml-2">
+              {locale === 'en'
+                ? `Request ID: ${command.errorRequestId}`
+                : `请求编号：${command.errorRequestId}`}
+            </span>
+          )}
+        </p>
+      )}
       {command.uncertain && (
         <Button
           variant="outline"
@@ -247,7 +273,11 @@ function CartContents({ items, accountId }: { items: CartLine[]; accountId: stri
         </Button>
       )}
       <Button disabled={!canCheckout} onClick={() => void checkout()}>
-        {t('checkout')}
+        {checking || command.busy
+          ? locale === 'en'
+            ? 'Checking out…'
+            : '正在结账…'
+          : t('checkout')}
       </Button>
     </>
   )

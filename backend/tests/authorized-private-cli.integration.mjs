@@ -109,10 +109,11 @@ for (const publication of [false, true]) {
     assert.equal(await epoch(), terms.recoveryEpoch)
     assert.equal(f.requests(), 0)
 
+    const expiredNow = Date.now()
     await f.signGrant((payload) => ({
       ...payload,
-      issuedAt: new Date(Date.now() - 360000).toISOString(),
-      expiresAt: new Date(Date.now() - 60000).toISOString()
+      issuedAt: new Date(expiredNow - 360000).toISOString(),
+      expiresAt: new Date(expiredNow - 60000).toISOString()
     }))
     const expired = await f.complete()
     assert.equal(expired.code, 1, expired.output)

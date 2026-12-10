@@ -6,7 +6,12 @@ import { apiErrorCopy } from '@/lib/api-error-copy'
 import { authenticatedPost } from '@/lib/authenticated-api'
 import { useAuthStore } from '@/stores/use-auth-store'
 
-export function useApiResource<T>(path: string, body: unknown = {}, privateRead = false) {
+export function useApiResource<T>(
+  path: string,
+  body: unknown = {},
+  privateRead = false,
+  enabled = true
+) {
   const locale = useLocale()
   const token = useAuthStore((s) => s.view?.csrfToken)
   const readToken = privateRead ? token : undefined
@@ -27,7 +32,7 @@ export function useApiResource<T>(path: string, body: unknown = {}, privateRead 
     error?: string
   }>()
   useEffect(() => {
-    if (privateRead && !readToken) return
+    if (!enabled || (privateRead && !readToken)) return
     const owner = { active: true, inFlight: true, scheduled: false, queued: false }
     const controller = new AbortController()
     requestRef.current = owner
@@ -56,7 +61,7 @@ export function useApiResource<T>(path: string, body: unknown = {}, privateRead 
       controller.abort()
       if (requestRef.current === owner) requestRef.current = null
     }
-  }, [path, json, readToken, privateRead, key, baseKey, locale])
+  }, [path, json, readToken, privateRead, enabled, key, baseKey, locale])
   const reload = useCallback(() => {
     const owner = requestRef.current
     if (!owner?.active || owner.scheduled) return
@@ -76,7 +81,7 @@ export function useApiResource<T>(path: string, body: unknown = {}, privateRead 
   return {
     data: current ? result.data : undefined,
     error: current ? result.error : undefined,
-    loading: !current && (!privateRead || !!token),
+    loading: enabled && !current && (!privateRead || !!token),
     refreshing: current && result.key !== key,
     reload,
     poll

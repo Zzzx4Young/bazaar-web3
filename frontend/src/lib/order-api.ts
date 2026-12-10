@@ -36,12 +36,18 @@ export function isTerminalOrderStatus(status: OrderStatus | undefined): boolean 
   return status !== undefined && TERMINAL_ORDER_STATUSES.has(status)
 }
 
+export interface HistoryPage<T> {
+  items: T[]
+  page: number
+  limit: number
+  hasMore: boolean
+}
 export interface OrderHistoryBundle {
-  deliveries: Page<Delivery>
-  issues: Page<Issue>
-  refunds: Page<Refund>
-  settlements: Page<Settlement>
-  events: Page<OrderEvent>
+  deliveries: HistoryPage<Delivery>
+  issues: HistoryPage<Issue>
+  refunds: HistoryPage<Refund>
+  settlements: HistoryPage<Settlement>
+  events: HistoryPage<OrderEvent>
 }
 export interface OrderSummary {
   settlementMode?: 'simulated' | 'testnet_escrow'

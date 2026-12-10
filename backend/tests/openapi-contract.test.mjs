@@ -172,3 +172,12 @@ test('create category contract matches backend validation and frontend options',
   assert.deepEqual(marketplaceCategories.map(({ id, itemCategory }) => [id, itemCategory]).sort(),
     Object.entries(categoryTypes).sort())
 })
+
+test('wallet completion requires an explicit bind or unbind purpose', async () => {
+  const api = JSON.parse(await readFile(new URL('../openapi/alpha.json', import.meta.url), 'utf8'))
+  const request = api.paths['/auth/wallet/complete'].post.requestBody.content['application/json']
+  const schema = api.components.schemas[request.schema.$ref.split('/').at(-1)]
+  assert.deepEqual(schema.required, ['id', 'purpose'])
+  assert.deepEqual(schema.properties.purpose.enum, ['bind', 'unbind'])
+  assert.equal(schema.additionalProperties, false)
+})

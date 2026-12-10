@@ -249,7 +249,8 @@
       "previous": "Previous page",
       "next": "Next page",
       "pageStatus": "Page {page} of {pageCount}"
-    }
+    },
+    "retry": "Retry"
   },
   "footer": {
     "tagline": "Internal Alpha · Server persistence · Test transactions only"
@@ -327,7 +328,11 @@
     "errorTitle": "This page could not load",
     "errorBody": "Retry. If the problem continues, contact support and include when it happened.",
     "retry": "Retry",
-    "loading": "Loading page…"
+    "loading": "Loading page…",
+    "notFoundTitle": "Page not found",
+    "notFoundBody": "The page you requested does not exist, was removed, or the link is incorrect.",
+    "backHome": "Back to home",
+    "browseExplore": "Browse marketplace"
   },
   "recordPagination": {
     "label": "Record pages",
@@ -460,7 +465,12 @@
     "actionError": "Action failed: {error}",
     "uncertain": "The result is unknown. Retry the original action.",
     "retry": "Retry original action",
-    "description": "Description at purchase"
+    "description": "Description at purchase",
+    "signInRequired": "Sign in to view this order.",
+    "signInCta": "Sign in",
+    "inputRequired": "Enter a description before submitting.",
+    "deliveryInputRequired": "Enter a delivery link before submitting delivery.",
+    "shippingDeliveryRequired": "Enter carrier and tracking number before submitting delivery."
   },
   "publishUi": {
     "title": "Publish a listing",
@@ -788,6 +798,7 @@
     "walletLoginHint": "Only the currently bound EOA can sign in. Connection or login signatures cannot authorize binding or payout.",
     "googleComplete": "Complete the Google-reauthenticated wallet operation",
     "finishWalletOperation": "Sign dedicated authorization and finish",
-    "continuationInvalid": "Operation missing, expired or account changed. Start again from your account."
+    "continuationInvalid": "Operation missing, expired or account changed. Start again from your account.",
+    "backToProfile": "Back to profile"
   }
 }

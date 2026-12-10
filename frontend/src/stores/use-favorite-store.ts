@@ -2,9 +2,11 @@
 'use client'
 
 import { useCallback, useState } from 'react'
+import { useLocale } from 'next-intl'
 import { useLocalStorage } from '@/hooks/use-local-storage'
 
 export function useFavoriteStore() {
+  const locale = useLocale()
   const [favorites, setFavorites] = useLocalStorage<string[]>('c2c:user:favorites', [])
 
   const [error, setError] = useState<string | null>(null)
@@ -17,10 +19,14 @@ export function useFavoriteStore() {
         )
         setError(null)
       } catch {
-        setError('无法保存收藏，请检查浏览器存储空间或权限。')
+        setError(
+          locale === 'en'
+            ? 'Unable to save favorite. Check browser storage space or permissions.'
+            : '无法保存收藏，请检查浏览器存储空间或权限。'
+        )
       }
     },
-    [setFavorites]
+    [setFavorites, locale]
   )
 
   const isFavorite = useCallback((itemId: string) => favorites.includes(itemId), [favorites])

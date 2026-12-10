@@ -18,6 +18,7 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { useAuthStore } from '@/stores/use-auth-store'
+import { useCartStore } from '@/stores/use-cart-store'
 import {WalletSignIn} from '@/components/web3/wallet-sign-in'
 import { IdentityOptions } from '@/components/auth/identity-options'
 import { LoginMethodPicker, type LoginMethod } from '@/components/auth/login-method-picker'
@@ -80,6 +81,13 @@ export function TopNav() {
   const [method, setMethod] = useState<LoginMethod>('password')
   const [submitting, setSubmitting] = useState(false)
   const auth = useAuthStore()
+  const cartOwnerId = useCartStore((state) => state.ownerId)
+  const cartItems = useCartStore((state) => state.items)
+  const cartCount =
+    auth.view?.account.role === 'participant' && cartOwnerId === auth.view.account.id
+      ? cartItems.length
+      : 0
+  const colon = locale === 'en' ? ': ' : '：'
 
   const links = [
     { href: '/', label: t('home') },
@@ -96,7 +104,7 @@ export function TopNav() {
         <BrandLogo />
         <nav
           className="order-3 flex w-full min-w-0 items-center gap-5 overflow-x-auto pb-1 text-[13px] font-medium sm:order-none sm:w-auto sm:flex-1 sm:justify-center sm:pb-0"
-          aria-label={t('home')}
+          aria-label={locale === 'en' ? 'Primary navigation' : '主导航'}
         >
           {links.map((link) => {
             const active =
@@ -112,6 +120,11 @@ export function TopNav() {
                 }
               >
                 {link.label}
+                {link.href === '/cart' && cartCount > 0 && (
+                  <span className="ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary/15 px-1 text-[11px] font-semibold text-primary">
+                    {cartCount}
+                  </span>
+                )}
               </Link>
             )
           })}
@@ -119,7 +132,11 @@ export function TopNav() {
           {auth.view?.account.role === 'admin' && (
             <Link
               href="/admin/disputes"
-              className="shrink-0 border-b-2 border-transparent pb-1 text-muted-foreground hover:text-foreground"
+              className={
+                pathname.startsWith('/admin/disputes')
+                  ? 'shrink-0 border-b-2 border-primary pb-1 font-semibold text-foreground'
+                  : 'shrink-0 border-b-2 border-transparent pb-1 text-muted-foreground hover:text-foreground'
+              }
             >
               {t('adminDisputes')}
             </Link>
@@ -168,7 +185,9 @@ export function TopNav() {
       </div>
       {auth.error && !open && (
         <p role="alert" className="container text-sm text-destructive">
-          {t('authError')}：{apiErrorCopy(auth.error, locale)}
+          {t('authError')}
+          {colon}
+          {apiErrorCopy(auth.error, locale)}
           {auth.errorRequestId && <span className="ml-2">{t('requestId', { id: auth.errorRequestId })}</span>}
         </p>
       )}
@@ -194,9 +213,9 @@ export function TopNav() {
               }}
             >
               <div className="space-y-2">
-                <Label htmlFor="login-name">{t('loginName')}</Label>
+                <Label htmlFor="dialog-login-name">{t('loginName')}</Label>
                 <Input
-                  id="login-name"
+                  id="dialog-login-name"
                   value={loginName}
                   onChange={(event) => setLoginName(event.target.value)}
                   autoComplete="username"
@@ -204,9 +223,9 @@ export function TopNav() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="login-password">{t('password')}</Label>
+                <Label htmlFor="dialog-login-password">{t('password')}</Label>
                 <Input
-                  id="login-password"
+                  id="dialog-login-password"
                   type="password"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
@@ -216,7 +235,9 @@ export function TopNav() {
               </div>
               {auth.error && (
                 <p role="alert" className="text-sm text-destructive">
-                  {t('authError')}：{apiErrorCopy(auth.error, locale)}
+                  {t('authError')}
+                  {colon}
+                  {apiErrorCopy(auth.error, locale)}
                   {auth.errorRequestId && (
                     <span className="ml-2">{t('requestId', { id: auth.errorRequestId })}</span>
                   )}

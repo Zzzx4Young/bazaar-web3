@@ -19,15 +19,20 @@ export function ProfileHeader() {
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl font-bold">{account.displayName}</h1>
             <Badge variant="outline">{t('alphaAccount')}</Badge>
+            {account.role !== 'participant' && (
+              <Badge variant="secondary">{account.role}</Badge>
+            )}
           </div>
           <p className="mt-1 text-sm text-muted-foreground">{t('loginName', { name: account.loginName })}</p>
         </div>
-        <Link
-          href="/publish"
-          className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
-        >
-          {t('publish')}
-        </Link>
+        {account.role === 'participant' && (
+          <Link
+            href="/publish"
+            className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+          >
+            {t('publish')}
+          </Link>
+        )}
       </CardContent>
     </Card>
   )

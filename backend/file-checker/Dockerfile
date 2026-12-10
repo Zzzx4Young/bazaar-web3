@@ -6,7 +6,7 @@ RUN test "$(cut -d. -f1,2 /etc/alpine-release)" = 3.24 \
  && printf '%s\n' \
       'https://dl-cdn.alpinelinux.org/alpine/v3.24/main' \
       'https://dl-cdn.alpinelinux.org/alpine/v3.24/community' > /etc/apk/repositories \
- && apk add --no-cache python3=3.14.10-r2 py3-pillow=12.2.0-r0 qpdf=12.3.2-r0 \
+ && apk add --no-cache python3=3.14.11-r0 py3-pillow=12.2.0-r0 qpdf=12.3.2-r0 \
  && freshclam --stdout
 COPY file_checker.py /checker/file_checker.py
 USER 65532:65532

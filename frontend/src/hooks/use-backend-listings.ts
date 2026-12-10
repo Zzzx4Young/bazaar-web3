@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocale } from 'next-intl'
 import type { Item } from '@/types'
 import { fetchListings, toItem } from '@/lib/backend-api'
@@ -12,7 +12,8 @@ export function useBackendListings(params: URLSearchParams) {
     [error, setError] = useState<string | null>(null),
     [hasMore, setHasMore] = useState(false),
     [total, setTotal] = useState(0),
-    [page, setPage] = useState(1)
+    [page, setPage] = useState(1),
+    [revision, setRevision] = useState(0)
   const query = params.toString()
   useEffect(() => {
     let cancelled = false
@@ -50,6 +51,7 @@ export function useBackendListings(params: URLSearchParams) {
     return () => {
       cancelled = true
     }
-  }, [query, locale])
-  return { items, loading, error, hasMore, total, page, quoteId: quote.current?.id ?? null }
+  }, [query, locale, revision])
+  const reload = useCallback(() => setRevision((v) => v + 1), [])
+  return { items, loading, error, hasMore, total, page, quoteId: quote.current?.id ?? null, reload }
 }

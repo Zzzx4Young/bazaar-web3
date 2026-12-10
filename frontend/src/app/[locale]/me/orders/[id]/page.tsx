@@ -46,10 +46,21 @@ export default function OrderDetailPage() {
   const tCommitment = useTranslations('commitmentUi')
   const locale = useLocale()
   const auth = useAuthStore()
-  const resource = useApiResource<OrderDetail>(`/orders/${encodeURIComponent(params.id)}`, {}, true)
+  const isAuthenticated = auth.status === 'authenticated'
+  const resource = useApiResource<OrderDetail>(
+    `/orders/${encodeURIComponent(params.id)}`,
+    {},
+    true,
+    isAuthenticated
+  )
   const command = useOrderCommand()
   const history = useOrderHistory(params.id)
-  const balances = useApiResource<{ items: SimulatedBalance[] }>('/balances', {}, true)
+  const balances = useApiResource<{ items: SimulatedBalance[] }>(
+    '/balances',
+    {},
+    true,
+    isAuthenticated
+  )
   const reloadBalances = balances.reload
   const reloadHistory = history.reload
   const previousStatus = useRef<string>()
@@ -80,6 +91,20 @@ export default function OrderDetailPage() {
     }
     previousStatus.current = status
   }, [resource.data?.status, reloadBalances, reloadHistory])
+  if (auth.status === 'loading') return <p role="status">{tUi('loading')}</p>
+  if (!isAuthenticated) {
+    const returnTo = encodeURIComponent(`/${locale}/me/orders/${params.id}`)
+    return (
+      <section className="mx-auto max-w-lg space-y-4 rounded-xl border bg-card p-6">
+        <p role="alert" className="text-sm text-destructive">
+          {tUi('signInRequired')}
+        </p>
+        <Button asChild>
+          <Link href={`/login?returnTo=${returnTo}`}>{tUi('signInCta')}</Link>
+        </Button>
+      </section>
+    )
+  }
   if (resource.loading) return <p role="status">{tUi('loading')}</p>
   if (resource.error || !resource.data)
     return (
@@ -160,7 +185,7 @@ export default function OrderDetailPage() {
               await authenticatedPost(`/orders/${order.id}/review-note`, { note: reviewNote })
               setReviewNote('')
               history.reload()
-            } catch { toast.error(tCommitment('reviewError')) }
+            } catch (cause) { toast.error(apiErrorCopy(cause, locale)) }
             finally { setNoteSending(false) }
           }}>{tCommitment('sendNote')}</Button>
       </div>}
@@ -274,6 +299,7 @@ export default function OrderDetailPage() {
               if (result) {
                 resource.reload()
                 history.reload()
+                balances.reload()
               }
             }}
           >
@@ -285,22 +311,42 @@ export default function OrderDetailPage() {
         <h2 className="font-semibold">{tUi('nextAction')}</h2>
         {actions.length === 0 && <p className="text-sm text-muted-foreground">{tUi('noAction')}</p>}
         <div className="flex flex-wrap gap-3">
-          {actions.map((action) => (
-            <div key={action} className="max-w-xs space-y-1">
-              <Button disabled={command.busy || command.uncertain} onClick={() => void act(action)}>
-                {transactionActionLabel(action, locale)}
-              </Button>
-              {action === 'accept' && order.snapshot.commitment &&
-                'resourceMode' in order.snapshot.commitment &&
-                order.snapshot.commitment.resourceMode === 'access' &&
-                <p className="text-xs text-muted-foreground">{tCommitment('acceptAccess')}</p>}
-              {transactionConsequence(action, locale) && (
-                <p className="text-xs text-muted-foreground">
-                  {transactionConsequence(action, locale)}
-                </p>
-              )}
-            </div>
-          ))}
+          {actions.map((action) => {
+            const missingInputReason =
+              (action === 'issue' || action === 'counteroffer') && !description.trim()
+                ? tUi('inputRequired')
+                : action === 'deliver' && order.type === 'digital' && !url.trim()
+                  ? tUi('deliveryInputRequired')
+                  : action === 'deliver' &&
+                      order.type === 'physical' &&
+                      (!carrier.trim() || !trackingNumber.trim())
+                    ? tUi('shippingDeliveryRequired')
+                    : null
+            return (
+              <div key={action} className="max-w-xs space-y-1">
+                <Button
+                  disabled={command.busy || command.uncertain || !!missingInputReason}
+                  onClick={() => void act(action)}
+                >
+                  {transactionActionLabel(action, locale)}
+                </Button>
+                {missingInputReason && (
+                  <p className="text-xs text-muted-foreground">{missingInputReason}</p>
+                )}
+                {action === 'accept' &&
+                  order.snapshot.commitment &&
+                  'resourceMode' in order.snapshot.commitment &&
+                  order.snapshot.commitment.resourceMode === 'access' && (
+                    <p className="text-xs text-muted-foreground">{tCommitment('acceptAccess')}</p>
+                  )}
+                {transactionConsequence(action, locale) && (
+                  <p className="text-xs text-muted-foreground">
+                    {transactionConsequence(action, locale)}
+                  </p>
+                )}
+              </div>
+            )
+          })}
         </div>
       </section>
       {order.status === 'completed' && auth.view?.account.id === order.buyerId && (

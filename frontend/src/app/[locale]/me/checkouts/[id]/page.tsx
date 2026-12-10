@@ -25,8 +25,15 @@ export default function CheckoutDetailPage() {
   const { id } = useParams<{ id: string }>()
   const t = useTranslations('checkoutDetail')
   const locale = useLocale()
+  const authStatus = useAuthStore((state) => state.status)
   const account = useAuthStore((state) => state.view?.account)
-  const resource = useApiResource<CheckoutDetail>(`/checkouts/${encodeURIComponent(id)}`, {}, true)
+  const resource = useApiResource<CheckoutDetail>(
+    `/checkouts/${encodeURIComponent(id)}`,
+    {},
+    true,
+    authStatus === 'authenticated'
+  )
+  if (authStatus === 'loading') return <p role="status">{t('loading')}</p>
   if (!account) return <p role="alert">{t('signIn')}</p>
   if (resource.loading) return <p role="status">{t('loading')}</p>
   if (resource.error || !resource.data)
